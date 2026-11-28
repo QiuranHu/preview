@@ -66,6 +66,8 @@ class MainActivity : ComponentActivity() {
 
             val libState by libraryViewModel.uiState.collectAsState()
             val readerState by readerViewModel.uiState.collectAsState()
+            val settingsStore = (application as PreviewApp).settingsStore
+            val appSettings by settingsStore.settings.collectAsState()
 
             val pdfPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
                 if (uri != null) {
@@ -117,8 +119,11 @@ class MainActivity : ComponentActivity() {
                 if (openId == null) {
                     LibraryScreen(
                         state = libState,
+                        settings = appSettings,
                         darkTheme = darkTheme,
                         onToggleTheme = { darkTheme = !darkTheme },
+                        onSelectHighlightMode = { settingsStore.setHighlightMode(it) },
+                        onSelectHighlightColor = { settingsStore.setHighlightColor(it) },
                         onSelectSection = { libraryViewModel.selectSection(it) },
                         onOpenBook = { book ->
                             activeBookId = book.id
@@ -135,8 +140,11 @@ class MainActivity : ComponentActivity() {
                     PreviewReaderScreen(
                         viewModel = readerViewModel,
                         state = readerState,
+                        settings = appSettings,
                         darkTheme = darkTheme,
                         onToggleTheme = { darkTheme = !darkTheme },
+                        onSelectHighlightMode = { settingsStore.setHighlightMode(it) },
+                        onSelectHighlightColor = { settingsStore.setHighlightColor(it) },
                         onExitToLibrary = { activeBookId = null }
                     )
                 }

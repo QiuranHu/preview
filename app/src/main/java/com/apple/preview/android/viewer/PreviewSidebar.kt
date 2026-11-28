@@ -46,6 +46,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.apple.preview.android.settings.PreviewSettings
 import com.apple.preview.liquidglass.AppleHairlineDivider
 import com.apple.preview.liquidglass.AppleIcon
 import com.apple.preview.liquidglass.AppleMenuItem
@@ -61,6 +62,8 @@ import com.apple.preview.pdfengine.PdfSearchResult
 fun PreviewSidebar(
     state: ReaderUiState,
     session: PdfDocumentSession?,
+    settings: PreviewSettings = PreviewSettings(),
+    sidebarFocused: Boolean = true,
     darkTheme: Boolean,
     floatingOverlay: Boolean,
     topContentPadding: androidx.compose.ui.unit.Dp = 10.dp,
@@ -75,22 +78,28 @@ fun PreviewSidebar(
     onDeleteAnnotation: (Int, Int) -> Unit = { _, _ -> },
     modifier: Modifier = Modifier
 ) {
-    val primaryText = if (darkTheme) PreviewColors.TextPrimaryDark else PreviewColors.TextPrimaryLight
-    val secondaryText = if (darkTheme) PreviewColors.TextSecondaryDark else PreviewColors.TextSecondaryLight
-    val sidebarBg = if (darkTheme) PreviewColors.SidebarDarkBg else PreviewColors.SidebarLightBg
-    val dividerColor = if (darkTheme) PreviewColors.DividerDark else PreviewColors.DividerLight
+    val effectiveDark = darkTheme || state.darkInvertPages
+    val primaryText = if (effectiveDark) PreviewColors.TextPrimaryDark else PreviewColors.TextPrimaryLight
+    val secondaryText = if (effectiveDark) PreviewColors.TextSecondaryDark else PreviewColors.TextSecondaryLight
+    val sidebarBg = if (effectiveDark) PreviewColors.SidebarDarkBg else PreviewColors.SidebarLightBg
+    val dividerColor = if (effectiveDark) PreviewColors.DividerDark else PreviewColors.DividerLight
 
     val innerContent: @Composable () -> Unit = {
         Column(modifier = Modifier.fillMaxSize().padding(top = topContentPadding)) {
-            // In Portrait floating Liquid Glass sidebar, provide an effortless 1-tap iPadOS tab bar
+            // Authentic iPadOS 26 Preview portrait floating sidebar header: compact capsule segmented switcher
             if (floatingOverlay && state.searchQuery.isBlank()) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 10.dp, vertical = 6.dp)
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(if (darkTheme) Color(0x1CFFFFFF) else Color(0x0E000000))
-                        .padding(3.dp),
+                        .padding(horizontal = 10.dp, vertical = 7.dp)
+                        .clip(CircleShape)
+                        .background(if (effectiveDark) Color(0x26FFFFFF) else Color(0x10000000))
+                        .border(
+                            0.5.dp,
+                            if (effectiveDark) Color(0x28FFFFFF) else Color(0x12000000),
+                            CircleShape
+                        )
+                        .padding(2.5.dp),
                     horizontalArrangement = Arrangement.spacedBy(2.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
@@ -105,25 +114,37 @@ fun PreviewSidebar(
                         Box(
                             modifier = Modifier
                                 .weight(1f)
-                                .height(28.dp)
-                                .clip(RoundedCornerShape(9.dp))
-                                .background(
-                                    if (active) (if (darkTheme) Color(0x36FFFFFF) else Color(0xE8FFFFFF))
-                                    else Color.Transparent
+                                .height(26.dp)
+                                .then(
+                                    if (active) {
+                                        Modifier
+                                            .shadow(
+                                                elevation = 2.dp,
+                                                shape = CircleShape,
+                                                ambientColor = Color(0x14000000),
+                                                spotColor = Color(0x1A000000)
+                                            )
+                                            .clip(CircleShape)
+                                            .background(if (effectiveDark) Color(0x40FFFFFF) else Color(0xF5FFFFFF))
+                                    } else {
+                                        Modifier.clip(CircleShape)
+                                    }
                                 )
-                                .clickable { onSelectTab(tab) },
+                                .clickable(
+                                    interactionSource = remember { MutableInteractionSource() },
+                                    indication = null
+                                ) { onSelectTab(tab) },
                             contentAlignment = Alignment.Center
                         ) {
                             AppleIcon(
                                 drawableRes = icon,
                                 contentDescription = tab.name,
-                                tint = if (active) PreviewColors.AppleBlue else secondaryText,
-                                modifier = Modifier.size(18.dp)
+                                tint = if (active) (if (effectiveDark) Color.White else PreviewColors.TextPrimaryLight) else secondaryText,
+                                modifier = Modifier.size(16.dp)
                             )
                         }
                     }
                 }
-                AppleHairlineDivider(darkTheme)
             }
 
             // If search is active with text, display Preview's classic Search Results list in sidebar
@@ -135,7 +156,7 @@ fun PreviewSidebar(
                     activeIndex = state.activeSearchIndex,
                     primaryText = primaryText,
                     secondaryText = secondaryText,
-                    darkTheme = darkTheme,
+                    darkTheme = effectiveDark,
                     onSelectResult = onSelectSearchResult
                 )
             } else {
@@ -143,7 +164,9 @@ fun PreviewSidebar(
                     SidebarTab.THUMBNAILS -> ThumbnailSidebarList(
                         state = state,
                         session = session,
-                        darkTheme = darkTheme,
+                        settings = settings,
+                        sidebarFocused = sidebarFocused,
+                        darkTheme = effectiveDark,
                         floatingOverlay = floatingOverlay,
                         primaryText = primaryText,
                         secondaryText = secondaryText,
@@ -157,12 +180,12 @@ fun PreviewSidebar(
                         state = state,
                         primaryText = primaryText,
                         secondaryText = secondaryText,
-                        darkTheme = darkTheme,
+                        darkTheme = effectiveDark,
                         onSelectPage = onSelectPage
                     )
                     SidebarTab.NOTES -> NotesSidebarList(
                         state = state,
-                        darkTheme = darkTheme,
+                        darkTheme = effectiveDark,
                         primaryText = primaryText,
                         secondaryText = secondaryText,
                         onDeleteAnnotation = onDeleteAnnotation
@@ -179,13 +202,18 @@ fun PreviewSidebar(
     }
 
     if (floatingOverlay) {
+        val portraitSidebarWidth = if (state.searchQuery.isBlank() && state.sidebarTab == SidebarTab.THUMBNAILS) {
+            168.dp
+        } else {
+            254.dp
+        }
         LiquidGlassPanel(
             modifier = modifier
-                .width(248.dp)
+                .width(portraitSidebarWidth)
                 .fillMaxHeight()
                 .padding(start = 12.dp),
-            darkTheme = darkTheme,
-            cornerRadius = 22.dp
+            darkTheme = effectiveDark,
+            cornerRadius = 26.dp
         ) {
             innerContent()
         }
@@ -209,6 +237,8 @@ fun PreviewSidebar(
 private fun ThumbnailSidebarList(
     state: ReaderUiState,
     session: PdfDocumentSession?,
+    settings: PreviewSettings,
+    sidebarFocused: Boolean,
     darkTheme: Boolean,
     floatingOverlay: Boolean,
     primaryText: Color,
@@ -223,12 +253,24 @@ private fun ThumbnailSidebarList(
     val listState = rememberLazyListState(initialFirstVisibleItemIndex = initialThumbIndex)
     var lastTrackedPage by remember { mutableStateOf(state.currentPage) }
     LaunchedEffect(state.currentPage) {
-        // Never animate-scroll when opening sidebar; only sync if user navigates to a new page while open
-        if (state.currentPage != lastTrackedPage) {
+        // Instant macOS Preview sidebar sync: immediately bring current page fully inside visible safe zone
+        if (state.currentPage != lastTrackedPage && state.currentPage in 0 until state.pageCount) {
+            val movingUp = state.currentPage < lastTrackedPage
             lastTrackedPage = state.currentPage
-            val visible = listState.layoutInfo.visibleItemsInfo.map { it.index }
-            if (state.currentPage !in visible && state.currentPage in 0 until state.pageCount) {
-                listState.scrollToItem((state.currentPage - 1).coerceAtLeast(0))
+            val layout = listState.layoutInfo
+            val targetItem = layout.visibleItemsInfo.firstOrNull { it.index == state.currentPage }
+            val safeTop = layout.viewportStartOffset + 6
+            val safeBottom = layout.viewportEndOffset - 46
+            val isFullyVisible = targetItem != null &&
+                targetItem.offset >= safeTop &&
+                (targetItem.offset + targetItem.size) <= safeBottom
+            if (!isFullyVisible) {
+                val anchor = if (movingUp) {
+                    (state.currentPage - 1).coerceAtLeast(0)
+                } else {
+                    (state.currentPage - 1).coerceAtLeast(0)
+                }
+                listState.scrollToItem(anchor)
             }
         }
     }
@@ -246,73 +288,100 @@ private fun ThumbnailSidebarList(
                 var showPageMenu by remember { mutableStateOf(false) }
 
                 var thumbBitmap by remember(session, pageIdx) { mutableStateOf<Bitmap?>(null) }
-                LaunchedEffect(session, pageIdx, state.revision) {
-                    // Zero-flash thumbnail update: keep previous bitmap until new render finishes
-                    session?.renderThumbnail(pageIdx, 240)?.let { thumbBitmap = it }
+                LaunchedEffect(session, pageIdx, state.revision, state.darkInvertPages) {
+                    // Zero-flash thumbnail update with dark-invert sync
+                    session?.renderThumbnail(pageIdx, 240, darkInvert = state.darkInvertPages)?.let { thumbBitmap = it }
                 }
 
-                val frameColor by animateColorAsState(
-                    targetValue = if (isSelected) PreviewColors.ThumbnailSelectedBlue else Color.Transparent,
-                    animationSpec = PreviewMotion.appleSpring(),
-                    label = "thumbFrame"
+                // Authentic macOS Preview focus-aware & customizable highlight color
+                val (activeBgColor, activeLabelColor) = settings.resolveThumbnailHighlight(
+                    sidebarFocused = sidebarFocused,
+                    darkTheme = darkTheme
                 )
+                val frameColor = if (isSelected) activeBgColor else Color.Transparent
+                val thumbPaperBg = if (state.darkInvertPages) Color(0xFF1A1A1C) else Color.White
+                val thumbBorderColor = when {
+                    isSelected -> Color.Transparent
+                    darkTheme -> Color(0x28FFFFFF)
+                    else -> Color(0x14000000)
+                }
                 Box(modifier = Modifier.fillMaxWidth()) {
                     Column(
                         horizontalAlignment = Alignment.CenterHorizontally,
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clip(RoundedCornerShape(9.dp))
-                            .background(frameColor)
                             .combinedClickable(
                                 interactionSource = remember { MutableInteractionSource() },
                                 indication = null,
                                 onClick = { onSelectPage(pageIdx) },
                                 onLongClick = { showPageMenu = true }
                             )
-                            // Constant macOS 27 Preview concentric frame padding (zero shrink on click!)
-                            .padding(top = 5.dp, start = 5.dp, end = 5.dp, bottom = 3.dp)
+                            .padding(horizontal = 3.dp, vertical = 2.dp)
                     ) {
-                        // Crisp macOS 27 Preview white thumbnail card (whisper-light hairline, zero heavy Android shadow!)
+                        // Exact Preview thumbnail selection ring: hugs ONLY the page card (page number sits cleanly below!)
                         Box(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .aspectRatio(0.707f)
-                                .then(
-                                    if (!isSelected) {
-                                        Modifier.shadow(
-                                            elevation = 1.dp,
-                                            shape = RoundedCornerShape(4.5.dp),
-                                            ambientColor = Color(0x10000000),
-                                            spotColor = Color(0x14000000)
-                                        )
-                                    } else Modifier
-                                )
-                                .clip(RoundedCornerShape(4.5.dp))
-                                .background(Color.White)
-                                .border(
-                                    width = 0.5.dp,
-                                    color = if (isSelected) Color.Transparent else Color(0x14000000),
-                                    shape = RoundedCornerShape(4.5.dp)
-                                )
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(frameColor)
+                                .padding(4.dp)
                         ) {
-                            if (thumbBitmap != null) {
-                                Image(
-                                    bitmap = thumbBitmap!!.asImageBitmap(),
-                                    contentDescription = "第 ${pageIdx + 1} 页",
-                                    contentScale = ContentScale.Fit,
-                                    modifier = Modifier.fillMaxSize()
-                                )
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .aspectRatio(0.707f)
+                                    .then(
+                                        if (!isSelected) {
+                                            Modifier.shadow(
+                                                elevation = 1.5.dp,
+                                                shape = RoundedCornerShape(4.5.dp),
+                                                ambientColor = Color(0x14000000),
+                                                spotColor = Color(0x18000000)
+                                            )
+                                        } else Modifier
+                                    )
+                                    .clip(RoundedCornerShape(4.5.dp))
+                                    .background(thumbPaperBg)
+                                    .border(
+                                        width = 0.5.dp,
+                                        color = thumbBorderColor,
+                                        shape = RoundedCornerShape(4.5.dp)
+                                    )
+                            ) {
+                                if (thumbBitmap != null) {
+                                    Image(
+                                        bitmap = thumbBitmap!!.asImageBitmap(),
+                                        contentDescription = "第 ${pageIdx + 1} 页",
+                                        contentScale = ContentScale.Fit,
+                                        modifier = Modifier.fillMaxSize()
+                                    )
+                                }
                             }
                         }
-                        Spacer(Modifier.height(3.dp))
-                        // Exact macOS 27 Preview page number styling
-                        AppleText(
-                            text = "${pageIdx + 1}",
-                            color = if (isSelected) Color.White else secondaryText,
-                            fontSize = 11.sp,
-                            fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
-                            fontFeatureSettings = "tnum"
-                        )
+                        Spacer(Modifier.height(4.dp))
+                        // Page number always sits outside below the thumbnail card, matching real Preview 1:1
+                        val pillNumberBg = if (isSelected && sidebarFocused && !settings.sidebarHighlightColor.isSubtleNeutral) {
+                            activeBgColor
+                        } else Color.Transparent
+                        val numberTextColor = when {
+                            pillNumberBg != Color.Transparent -> activeLabelColor
+                            isSelected -> primaryText
+                            else -> secondaryText
+                        }
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(4.dp))
+                                .background(pillNumberBg)
+                                .padding(horizontal = if (pillNumberBg != Color.Transparent) 6.dp else 2.dp, vertical = 1.dp)
+                        ) {
+                            AppleText(
+                                text = "${pageIdx + 1}",
+                                color = numberTextColor,
+                                fontSize = 11.sp,
+                                fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
+                                fontFeatureSettings = "tnum"
+                            )
+                        }
                     }
 
                     PreviewDropdownMenu(expanded = showPageMenu, onDismissRequest = { showPageMenu = false }, darkTheme = darkTheme) {
@@ -359,21 +428,31 @@ private fun ThumbnailSidebarList(
             }
         }
 
-        // Exact bottom-left plus.circle SF icon from macOS 27 Preview (crisp hairline + opaque sidebar footer)
+        // Exact bottom-left plus.circle SF icon from macOS 27 Preview (soft gradient fade in floating glass overlay)
         Column(
             modifier = Modifier
                 .align(Alignment.BottomStart)
                 .fillMaxWidth()
                 .background(
-                    when {
-                        floatingOverlay -> if (darkTheme) Color(0x22000000) else Color(0x38FFFFFF)
-                        darkTheme -> PreviewColors.SidebarDarkBg
-                        else -> PreviewColors.SidebarLightBg
+                    if (floatingOverlay) {
+                        androidx.compose.ui.graphics.Brush.verticalGradient(
+                            colors = if (darkTheme) {
+                                listOf(Color(0x001E1E22), Color(0xCC1C1C20), Color(0xF21A1A1E))
+                            } else {
+                                listOf(Color(0x00F6F6F8), Color(0xCCF4F4F6), Color(0xF2F2F2F5))
+                            }
+                        )
+                    } else {
+                        androidx.compose.ui.graphics.SolidColor(
+                            if (darkTheme) PreviewColors.SidebarDarkBg else PreviewColors.SidebarLightBg
+                        )
                     }
                 )
         ) {
-            AppleHairlineDivider(darkTheme)
-            Box(modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp)) {
+            if (!floatingOverlay) {
+                AppleHairlineDivider(darkTheme)
+            }
+            Box(modifier = Modifier.padding(horizontal = 12.dp, vertical = if (floatingOverlay) 9.dp else 7.dp)) {
                 Box(
                     modifier = Modifier
                         .size(26.dp)
@@ -482,8 +561,8 @@ private fun NotesSidebarList(
                 "HIGHLIGHT" -> "高亮"
                 "UNDERLINE" -> "下划线"
                 "STRIKEOUT" -> "删除线"
-                "INK" -> "涂鸦"
-                "TEXT" -> "便签"
+                "INK" -> "涂鸦/图形"
+                "TEXT_NOTE", "TEXT" -> "便签"
                 "FREE_TEXT" -> "文本框"
                 "SQUARE" -> "矩形"
                 "CIRCLE" -> "椭圆"

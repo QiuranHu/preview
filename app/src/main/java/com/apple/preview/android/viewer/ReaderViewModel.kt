@@ -42,7 +42,9 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
     private var saveStateJob: Job? = null
     private var searchJob: Job? = null
     private var bookmarksJob: Job? = null
+    private var savedAnchorPage: Int = 0
     private var currentScrollRatio: Float = 0f
+    private var sidebarVisibleBeforeSearch: Boolean? = null
 
     init {
         viewModelScope.launch {
@@ -78,6 +80,7 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
             val safePage = book.lastPageIndex.coerceIn(0, (opened.pageCount - 1).coerceAtLeast(0))
             val restoredMode = runCatching { PdfViewMode.valueOf(book.viewMode) }.getOrDefault(PdfViewMode.CONTINUOUS)
             val restoredTab = runCatching { SidebarTab.valueOf(book.sidebarTab) }.getOrDefault(SidebarTab.THUMBNAILS)
+            savedAnchorPage = safePage
             currentScrollRatio = book.scrollOffsetYRatio
 
             val firstSize = opened.getPageSize(safePage)
@@ -116,10 +119,11 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
-    fun onPageChanged(pageIndex: Int, scrollOffsetRatio: Float = 0f) {
+    fun onPageChanged(pageIndex: Int, scrollOffsetRatio: Float = 0f, anchorPageIndex: Int = pageIndex) {
         val count = _uiState.value.pageCount
         if (count <= 0) return
         val clamped = pageIndex.coerceIn(0, count - 1)
+        savedAnchorPage = anchorPageIndex.coerceIn(0, count - 1)
         currentScrollRatio = scrollOffsetRatio
         val prevPage = _uiState.value.currentPage
         _uiState.update { it.copy(currentPage = clamped) }
@@ -136,13 +140,45 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
 
     fun setZoom(scale: Float) {
         val clamped = scale.coerceIn(0.5f, 5.0f)
-        _uiState.update { it.copy(zoomScale = clamped) }
+        _uiState.update { it.copy(zoomScale = clamped, fitWidthMode = false) }
         schedulePersistReadingState()
     }
 
-    fun zoomIn() = setZoom(_uiState.value.zoomScale * 1.25f)
-    fun zoomOut() = setZoom(_uiState.value.zoomScale / 1.25f)
+    fun setFitWidthMode(enabled: Boolean, computedScale: Float? = null) {
+        _uiState.update {
+            it.copy(
+                fitWidthMode = enabled,
+                zoomScale = computedScale?.coerceIn(0.5f, 5.0f) ?: it.zoomScale
+            )
+        }
+        schedulePersistReadingState()
+    }
+
+    fun updateFitWidthResolvedScale(scale: Float) {
+        val clamped = scale.coerceIn(0.5f, 5.0f)
+        if (_uiState.value.fitWidthMode && kotlin.math.abs(_uiState.value.zoomScale - clamped) > 0.005f) {
+            _uiState.update { it.copy(zoomScale = clamped) }
+        }
+    }
+
+    fun zoomIn() {
+        val cur = _uiState.value.zoomScale
+        val next = ZOOM_STEPS.firstOrNull { it > cur + 0.015f } ?: ZOOM_STEPS.last()
+        setZoom(next)
+    }
+
+    fun zoomOut() {
+        val cur = _uiState.value.zoomScale
+        val prev = ZOOM_STEPS.lastOrNull { it < cur - 0.015f } ?: ZOOM_STEPS.first()
+        setZoom(prev)
+    }
+
     fun zoomReset() = setZoom(1.0f)
+
+    companion object {
+        // Authentic macOS Preview zoom ladder with an intermediate 112% step between 100% and 125%
+        val ZOOM_STEPS = listOf(0.5f, 0.67f, 0.75f, 0.85f, 1.0f, 1.12f, 1.25f, 1.5f, 1.75f, 2.0f, 2.5f, 3.0f, 4.0f, 5.0f)
+    }
 
     fun setViewMode(mode: PdfViewMode) {
         _uiState.update { it.copy(viewMode = mode) }
@@ -180,12 +216,35 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun setHighlightColor(option: HighlightColorOption, type: PdfAnnotationType = PdfAnnotationType.HIGHLIGHT) {
+        val currentSel = _uiState.value.textSelection
         _uiState.update {
             it.copy(
                 highlightColor = option,
                 highlightModeType = type,
-                activeTool = MarkupTool.HIGHLIGHT
+                activeTool = if (currentSel != null) it.activeTool else MarkupTool.HIGHLIGHT
             )
+        }
+        if (currentSel != null) {
+            val colorArgb = when (type) {
+                PdfAnnotationType.UNDERLINE -> 0xFF007AFF.toInt()
+                PdfAnnotationType.STRIKEOUT -> 0xFFE53935.toInt()
+                else -> option.argb
+            }
+            applySelectionMarkup(type, colorArgb)
+        }
+    }
+
+    fun toggleOrApplyHighlight() {
+        val st = _uiState.value
+        if (st.textSelection != null) {
+            val colorArgb = when (st.highlightModeType) {
+                PdfAnnotationType.UNDERLINE -> 0xFF007AFF.toInt()
+                PdfAnnotationType.STRIKEOUT -> 0xFFE53935.toInt()
+                else -> st.highlightColor.argb
+            }
+            applySelectionMarkup(st.highlightModeType, colorArgb)
+        } else {
+            selectMarkupTool(MarkupTool.HIGHLIGHT)
         }
     }
 
@@ -203,10 +262,22 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
 
     // --- Search ---
     fun onSearchQueryChanged(query: String) {
+        if (query.isNotBlank() && sidebarVisibleBeforeSearch == null) {
+            sidebarVisibleBeforeSearch = _uiState.value.sidebarVisible
+        }
         _uiState.update { it.copy(searchQuery = query, searchActive = query.isNotEmpty() || it.searchActive) }
         searchJob?.cancel()
         if (query.isBlank()) {
-            _uiState.update { it.copy(searchResults = emptyList(), activeSearchIndex = -1, isSearching = false) }
+            val restoreSidebar = sidebarVisibleBeforeSearch
+            sidebarVisibleBeforeSearch = null
+            _uiState.update {
+                it.copy(
+                    searchResults = emptyList(),
+                    activeSearchIndex = -1,
+                    isSearching = false,
+                    sidebarVisible = restoreSidebar ?: it.sidebarVisible
+                )
+            }
             return
         }
         val s = session ?: return
@@ -231,8 +302,17 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
 
     fun closeSearch() {
         searchJob?.cancel()
+        val restoreSidebar = sidebarVisibleBeforeSearch
+        sidebarVisibleBeforeSearch = null
         _uiState.update {
-            it.copy(searchQuery = "", searchActive = false, isSearching = false, searchResults = emptyList(), activeSearchIndex = -1)
+            it.copy(
+                searchQuery = "",
+                searchActive = false,
+                isSearching = false,
+                searchResults = emptyList(),
+                activeSearchIndex = -1,
+                sidebarVisible = restoreSidebar ?: it.sidebarVisible
+            )
         }
     }
 
@@ -265,16 +345,15 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
         viewModelScope.launch {
             val sIdx = s.getCharIndexAt(pageIndex, startNormX, startNormY)
             val eIdx = s.getCharIndexAt(pageIndex, endNormX, endNormY)
+            val st = _uiState.value
+            val colorArgb = when (st.highlightModeType) {
+                PdfAnnotationType.UNDERLINE -> 0xFF007AFF.toInt()
+                PdfAnnotationType.STRIKEOUT -> 0xFFE53935.toInt()
+                else -> st.highlightColor.argb
+            }
             if (sIdx >= 0 && eIdx >= 0) {
                 val sel = s.getTextSelection(pageIndex, sIdx, eIdx)
-                if (sel != null && sel.rects.isNotEmpty() && _uiState.value.activeTool == MarkupTool.HIGHLIGHT) {
-                    // Authentic macOS Preview behavior: dragging with Highlighter tool immediately applies highlight!
-                    val st = _uiState.value
-                    val colorArgb = when (st.highlightModeType) {
-                        PdfAnnotationType.UNDERLINE -> 0xFF007AFF.toInt()
-                        PdfAnnotationType.STRIKEOUT -> 0xFFE53935.toInt()
-                        else -> st.highlightColor.argb
-                    }
+                if (sel != null && sel.rects.isNotEmpty() && st.activeTool == MarkupTool.HIGHLIGHT) {
                     val ok = s.addMarkup(sel.pageIndex, st.highlightModeType, sel.rects, colorArgb, sel.text)
                     if (ok) {
                         val annots = s.getPageAnnotations(sel.pageIndex)
@@ -290,6 +369,29 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
                     }
                 } else {
                     _uiState.update { it.copy(textSelection = sel) }
+                }
+            } else if (st.activeTool == MarkupTool.HIGHLIGHT) {
+                // Fallback for diagrams/scanned areas without embedded text layer: apply clean highlight band directly!
+                val l = minOf(startNormX, endNormX).coerceIn(0f, 1f)
+                val r = maxOf(startNormX, endNormX).coerceIn(0f, 1f)
+                val rawT = minOf(startNormY, endNormY).coerceIn(0f, 1f)
+                val rawB = maxOf(startNormY, endNormY).coerceIn(0f, 1f)
+                val t = rawT
+                val b = maxOf(rawB, (rawT + 0.022f).coerceAtMost(1f))
+                if (r - l > 0.01f) {
+                    val ok = s.addMarkup(pageIndex, st.highlightModeType, listOf(NormalizedRect(l, t, r, b)), colorArgb, "")
+                    if (ok) {
+                        val annots = s.getPageAnnotations(pageIndex)
+                        _uiState.update {
+                            it.copy(
+                                textSelection = null,
+                                pageAnnotations = annots,
+                                hasUnsavedChanges = true,
+                                revision = s.revision,
+                                statusToast = "已添加${st.highlightColor.label}高亮"
+                            )
+                        }
+                    }
                 }
             }
         }
@@ -512,15 +614,25 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
         val book = _uiState.value.book ?: return
         val ctx = getApplication<Application>()
         viewModelScope.launch {
-            val saved = when {
+            var saved = when {
                 book.localPath != null -> s.saveToFile(File(book.localPath!!))
                 book.uriString != null -> s.saveToUri(ctx, Uri.parse(book.uriString!!))
                 else -> false
             }
+            var fallbackNote = ""
+            if (!saved) {
+                val outDir = File(ctx.filesDir, "edited_pdfs").apply { mkdirs() }
+                val safeName = book.title.replace(Regex("[^a-zA-Z0-9._\\-\\u4e00-\\u9fa5]"), "_")
+                val dest = File(outDir, if (safeName.endsWith(".pdf", true)) safeName else "$safeName.pdf")
+                if (s.saveToFile(dest)) {
+                    saved = true
+                    fallbackNote = "（已另存至应用文稿库）"
+                }
+            }
             _uiState.update {
                 it.copy(
                     hasUnsavedChanges = !saved,
-                    statusToast = if (saved) "已保存至标准 PDF" else "保存失败（原文件可能为只读）"
+                    statusToast = if (saved) "已保存至标准 PDF$fallbackNote" else "保存失败"
                 )
             }
         }
@@ -610,10 +722,12 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
     suspend fun persistReadingStateNow() {
         val st = _uiState.value
         val book = st.book ?: return
+        val pageToSave = if (st.viewMode == PdfViewMode.SINGLE) st.currentPage else savedAnchorPage
+        val ratioToSave = if (st.viewMode == PdfViewMode.SINGLE) 0f else currentScrollRatio
         repo.saveReadingState(
             bookId = book.id,
-            pageIndex = st.currentPage,
-            scrollRatio = currentScrollRatio,
+            pageIndex = pageToSave,
+            scrollRatio = ratioToSave,
             zoomScale = st.zoomScale,
             viewMode = st.viewMode.name,
             sidebarVisible = st.sidebarVisible,

@@ -70,10 +70,14 @@ fun PreviewTopToolbar(
     onZoomOut: () -> Unit,
     onZoomReset: () -> Unit,
     onZoomIn: () -> Unit,
+    onSetZoom: (Float) -> Unit,
+    onToggleFitWidth: () -> Unit,
     onSelectHighlight: (HighlightColorOption, PdfAnnotationType) -> Unit,
     onToggleHighlightTool: () -> Unit,
     onCycleViewMode: (PdfViewMode) -> Unit,
+    onToggleRectSelect: () -> Unit,
     onRotateLeft: () -> Unit,
+    onToggleFormFill: () -> Unit,
     onToggleBookmark: () -> Unit,
     onToggleMarkupBar: () -> Unit,
     onOpenInspector: () -> Unit,
@@ -92,6 +96,7 @@ fun PreviewTopToolbar(
     val isBookmarked = state.bookmarks.any { it.pageIndex == state.currentPage }
 
     var showSidebarMenu by remember { mutableStateOf(false) }
+    var showZoomMenu by remember { mutableStateOf(false) }
     var showHighlightMenu by remember { mutableStateOf(false) }
     var showViewModeMenu by remember { mutableStateOf(false) }
     var showPortraitMoreMenu by remember { mutableStateOf(false) }
@@ -210,6 +215,29 @@ fun PreviewTopToolbar(
                             onClick = { onSelectSidebarTab(SidebarTab.BOOKMARKS); showSidebarMenu = false }
                         )
                         AppleHairlineDivider(darkTheme, modifier = Modifier.padding(vertical = 3.dp))
+                        PdfViewMode.entries.forEach { mode ->
+                            AppleMenuItem(
+                                text = mode.label,
+                                checked = state.viewMode == mode,
+                                reserveCheckSlot = true,
+                                darkTheme = darkTheme,
+                                onClick = { onCycleViewMode(mode); showSidebarMenu = false }
+                            )
+                        }
+                        AppleHairlineDivider(darkTheme, modifier = Modifier.padding(vertical = 3.dp))
+                        AppleMenuItem(
+                            leadingIcon = {
+                                AppleIcon(
+                                    if (isBookmarked) SfSymbols.BookmarkFilled else SfSymbols.BookmarkOutline,
+                                    null,
+                                    tint = if (isBookmarked) PreviewColors.AppleBlue else primaryText,
+                                    modifier = Modifier.size(18.5.dp)
+                                )
+                            },
+                            text = if (isBookmarked) "移除当前页书签" else "添加当前页书签",
+                            darkTheme = darkTheme,
+                            onClick = { onToggleBookmark(); showSidebarMenu = false }
+                        )
                         AppleMenuItem(
                             leadingIcon = { AppleIcon(SfSymbols.SidebarLeft, null, tint = secondaryText, modifier = Modifier.size(19.5.dp)) },
                             text = if (state.sidebarVisible) "隐藏边栏" else "显示边栏",
@@ -282,33 +310,66 @@ fun PreviewTopToolbar(
 
             if (isLandscapeDesktop) {
                 // === LANDSCAPE (1172dp+): EXACT 6 MACOS 27 LIQUID GLASS PILLS (1:1 MEASURED WIDTHS & GLYPH SCALE) ===
-                // Pill 1: Zoom [ Q- | Q1 | Q+ ] (~110dp total matching macOS 109.5pt)
-                LiquidGlassPill(darkTheme = darkTheme, height = pillH, horizontalPadding = 3.dp) {
-                    LiquidGlassSegmentButton(onClick = onZoomOut, darkTheme = darkTheme, horizontalPadding = 4.dp) {
-                        AppleIcon(SfSymbols.ZoomOut, "缩小", tint = primaryText, modifier = Modifier.size(28.dp))
-                    }
-                    LiquidGlassPillDivider(darkTheme)
-                    LiquidGlassSegmentButton(
-                        onClick = onZoomReset,
-                        enabled = abs(state.zoomScale - 1f) > 0.03f,
-                        darkTheme = darkTheme,
-                        horizontalPadding = 4.dp
-                    ) {
-                        if (abs(state.zoomScale - 1f) <= 0.03f) {
-                            AppleIcon(SfSymbols.ZoomActual, "实际大小", tint = primaryText, modifier = Modifier.size(28.dp))
-                        } else {
-                            AppleText(
-                                "${(state.zoomScale * 100).toInt()}%",
-                                color = primaryText,
-                                fontSize = 11.5.sp,
-                                fontWeight = FontWeight.Medium,
-                                fontFeatureSettings = "tnum"
-                            )
+                // Pill 1: Zoom [ Q- | Q1 / 100% / Fit | Q+ ] with native macOS Fit-to-Width & Zoom Preset Menu
+                Box {
+                    LiquidGlassPill(darkTheme = darkTheme, height = pillH, horizontalPadding = 3.dp) {
+                        LiquidGlassSegmentButton(onClick = onZoomOut, darkTheme = darkTheme, horizontalPadding = 4.dp) {
+                            AppleIcon(SfSymbols.ZoomOut, "缩小", tint = primaryText, modifier = Modifier.size(28.dp))
+                        }
+                        LiquidGlassPillDivider(darkTheme)
+                        LiquidGlassSegmentButton(
+                            onClick = { showZoomMenu = true },
+                            darkTheme = darkTheme,
+                            horizontalPadding = 4.dp
+                        ) {
+                            if (abs(state.zoomScale - 1f) <= 0.02f) {
+                                AppleIcon(SfSymbols.ZoomActual, "缩放选项", tint = primaryText, modifier = Modifier.size(28.dp))
+                            } else {
+                                AppleText(
+                                    "${(state.zoomScale * 100).toInt()}%",
+                                    color = primaryText,
+                                    fontSize = 11.5.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    fontFeatureSettings = "tnum"
+                                )
+                            }
+                        }
+                        LiquidGlassPillDivider(darkTheme)
+                        LiquidGlassSegmentButton(onClick = onZoomIn, darkTheme = darkTheme, horizontalPadding = 4.dp) {
+                            AppleIcon(SfSymbols.ZoomIn, "放大", tint = primaryText, modifier = Modifier.size(28.dp))
                         }
                     }
-                    LiquidGlassPillDivider(darkTheme)
-                    LiquidGlassSegmentButton(onClick = onZoomIn, darkTheme = darkTheme, horizontalPadding = 4.dp) {
-                        AppleIcon(SfSymbols.ZoomIn, "放大", tint = primaryText, modifier = Modifier.size(28.dp))
+                    PreviewDropdownMenu(
+                        expanded = showZoomMenu,
+                        onDismissRequest = { showZoomMenu = false },
+                        darkTheme = darkTheme,
+                        alignment = Alignment.TopCenter,
+                        yOffsetDp = pillH + 6.dp
+                    ) {
+                        AppleMenuItem(
+                            text = "适合宽度",
+                            checked = state.fitWidthMode,
+                            reserveCheckSlot = true,
+                            darkTheme = darkTheme,
+                            onClick = { onToggleFitWidth(); showZoomMenu = false }
+                        )
+                        AppleMenuItem(
+                            text = "实际大小 (100%)",
+                            checked = !state.fitWidthMode && abs(state.zoomScale - 1f) <= 0.02f,
+                            reserveCheckSlot = true,
+                            darkTheme = darkTheme,
+                            onClick = { onZoomReset(); showZoomMenu = false }
+                        )
+                        AppleHairlineDivider(darkTheme, modifier = Modifier.padding(vertical = 3.dp))
+                        listOf(0.75f, 1.0f, 1.12f, 1.25f, 1.5f, 2.0f).forEach { preset ->
+                            AppleMenuItem(
+                                text = "${(preset * 100).toInt()}%",
+                                checked = !state.fitWidthMode && abs(state.zoomScale - preset) <= 0.02f,
+                                reserveCheckSlot = true,
+                                darkTheme = darkTheme,
+                                onClick = { onSetZoom(preset); showZoomMenu = false }
+                            )
+                        }
                     }
                 }
 
@@ -324,45 +385,38 @@ fun PreviewTopToolbar(
                     onSelectHighlight = onSelectHighlight
                 )
 
-                // Pill 3: [ Crop/View | Rotate Left | Form Fill/Bookmark ] (~118dp matching macOS 118pt)
-                Box {
-                    LiquidGlassPill(darkTheme = darkTheme, height = pillH, horizontalPadding = 4.dp) {
-                        LiquidGlassSegmentButton(onClick = { showViewModeMenu = true }, darkTheme = darkTheme, horizontalPadding = 4.5.dp) {
-                            AppleIcon(
-                                SfSymbols.CropSelection,
-                                "视图与页面",
-                                tint = primaryText.copy(alpha = 0.34f),
-                                modifier = Modifier.size(27.5.dp)
-                            )
-                        }
-                        LiquidGlassSegmentButton(onClick = onRotateLeft, darkTheme = darkTheme, horizontalPadding = 4.5.dp) {
-                            AppleIcon(SfSymbols.RotateLeft, "向左旋转", tint = primaryText, modifier = Modifier.size(27.5.dp))
-                        }
-                        LiquidGlassSegmentButton(onClick = onToggleBookmark, selected = isBookmarked, darkTheme = darkTheme, horizontalPadding = 4.5.dp) {
-                            AppleIcon(
-                                SfSymbols.FormFill,
-                                "表单与书签",
-                                tint = if (isBookmarked) PreviewColors.AppleBlue else primaryText,
-                                modifier = Modifier.size(27.5.dp)
-                            )
-                        }
-                    }
-                    PreviewDropdownMenu(
-                        expanded = showViewModeMenu,
-                        onDismissRequest = { showViewModeMenu = false },
+                // Pill 3: [ Selection/Crop | Rotate Left | Form Fill / Text Input ] matching real Preview semantics 1:1
+                val isRectActive = state.activeTool == MarkupTool.RECTANGLE
+                val isFormFillActive = state.activeTool == MarkupTool.TEXT_BOX
+                LiquidGlassPill(darkTheme = darkTheme, height = pillH, horizontalPadding = 4.dp) {
+                    LiquidGlassSegmentButton(
+                        onClick = onToggleRectSelect,
+                        selected = isRectActive,
                         darkTheme = darkTheme,
-                        alignment = Alignment.TopEnd,
-                        yOffsetDp = pillH + 6.dp
+                        horizontalPadding = 4.5.dp
                     ) {
-                        PdfViewMode.entries.forEach { mode ->
-                            AppleMenuItem(
-                                text = mode.label,
-                                checked = state.viewMode == mode,
-                                reserveCheckSlot = true,
-                                darkTheme = darkTheme,
-                                onClick = { onCycleViewMode(mode); showViewModeMenu = false }
-                            )
-                        }
+                        AppleIcon(
+                            SfSymbols.CropSelection,
+                            "框选标注",
+                            tint = if (isRectActive) PreviewColors.AppleBlue else primaryText.copy(alpha = 0.72f),
+                            modifier = Modifier.size(27.5.dp)
+                        )
+                    }
+                    LiquidGlassSegmentButton(onClick = onRotateLeft, darkTheme = darkTheme, horizontalPadding = 4.5.dp) {
+                        AppleIcon(SfSymbols.RotateLeft, "向左旋转", tint = primaryText, modifier = Modifier.size(27.5.dp))
+                    }
+                    LiquidGlassSegmentButton(
+                        onClick = onToggleFormFill,
+                        selected = isFormFillActive,
+                        darkTheme = darkTheme,
+                        horizontalPadding = 4.5.dp
+                    ) {
+                        AppleIcon(
+                            SfSymbols.FormFill,
+                            "表单填充与添加文本",
+                            tint = if (isFormFillActive) PreviewColors.AppleBlue else primaryText,
+                            modifier = Modifier.size(27.5.dp)
+                        )
                     }
                 }
 
@@ -469,6 +523,21 @@ fun PreviewTopToolbar(
                             text = "向左旋转当前页",
                             darkTheme = darkTheme,
                             onClick = { showPortraitMoreMenu = false; onRotateLeft() }
+                        )
+                        AppleHairlineDivider(darkTheme, modifier = Modifier.padding(vertical = 3.dp))
+                        AppleMenuItem(
+                            text = "适合宽度",
+                            checked = state.fitWidthMode,
+                            reserveCheckSlot = true,
+                            darkTheme = darkTheme,
+                            onClick = { showPortraitMoreMenu = false; onToggleFitWidth() }
+                        )
+                        AppleMenuItem(
+                            text = "实际大小 (100%)",
+                            checked = !state.fitWidthMode && abs(state.zoomScale - 1f) <= 0.02f,
+                            reserveCheckSlot = true,
+                            darkTheme = darkTheme,
+                            onClick = { showPortraitMoreMenu = false; onZoomReset() }
                         )
                         AppleHairlineDivider(darkTheme, modifier = Modifier.padding(vertical = 3.dp))
                         PdfViewMode.entries.forEach { mode ->

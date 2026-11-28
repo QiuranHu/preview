@@ -27,6 +27,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
@@ -91,12 +92,13 @@ fun AppleText(
     maxLines: Int = Int.MAX_VALUE,
     overflow: TextOverflow = TextOverflow.Clip
 ) {
+    val appleFamily = rememberAppleFontFamily(fontWeight)
     val effectiveLetterSpacing = if (letterSpacing != TextUnit.Unspecified) {
         letterSpacing
     } else if (fontWeight >= FontWeight.SemiBold) {
-        (-0.22).sp
+        (-0.20).sp
     } else {
-        (-0.08).sp
+        (-0.06).sp
     }
     BasicText(
         text = text,
@@ -107,6 +109,7 @@ fun AppleText(
             color = color,
             fontSize = fontSize,
             lineHeight = lineHeight,
+            fontFamily = appleFamily,
             fontWeight = fontWeight,
             letterSpacing = effectiveLetterSpacing,
             fontFeatureSettings = fontFeatureSettings,
@@ -443,13 +446,14 @@ fun AppleTextField(
         if (value.isEmpty()) {
             AppleText(placeholder, color = secondaryText, fontSize = 14.sp)
         }
+        val appleFamily = rememberAppleFontFamily(FontWeight.Normal)
         BasicTextField(
             value = value,
             onValueChange = onValueChange,
             singleLine = singleLine,
             minLines = minLines,
             keyboardOptions = keyboardOptions,
-            textStyle = TextStyle(color = primaryText, fontSize = 14.sp),
+            textStyle = TextStyle(color = primaryText, fontSize = 14.sp, fontFamily = appleFamily),
             cursorBrush = SolidColor(PreviewColors.AppleBlue),
             modifier = Modifier.fillMaxWidth()
         )
@@ -609,6 +613,93 @@ fun AppleModalDialog(
                     .border(0.85.dp, rim, shape)
             ) {
                 cardBody()
+            }
+        }
+    }
+}
+
+/**
+ * Authentic macOS 27 / iPadOS 26 Floating Liquid Glass Popover Panel anchored cleanly near the toolbar:
+ * - Zero heavy dark modal scrim (pure translucent outside-tap dismiss like macOS NSPopover / Inspector)
+ * - Real live AGSL LiquidGlassPanel refraction + crisp directional spring scale from the anchor edge
+ */
+@Composable
+fun AppleGlassPopoverPanel(
+    title: String,
+    darkTheme: Boolean = false,
+    alignment: Alignment = Alignment.TopEnd,
+    topMargin: Dp = 58.dp,
+    horizontalMargin: Dp = 14.dp,
+    minWidth: Dp = 292.dp,
+    maxWidth: Dp = 348.dp,
+    onDismiss: () -> Unit,
+    actions: (@Composable () -> Unit)? = null,
+    content: @Composable ColumnScope.() -> Unit
+) {
+    val primaryText = if (darkTheme) PreviewColors.TextPrimaryDark else PreviewColors.TextPrimaryLight
+    var visible by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) { visible = true }
+    val anim by animateFloatAsState(
+        targetValue = if (visible) 1f else 0f,
+        animationSpec = PreviewMotion.appleSpring(),
+        label = "glassPopoverAnim"
+    )
+    val pivotX = when (alignment) {
+        Alignment.TopEnd, Alignment.CenterEnd, Alignment.BottomEnd -> 0.92f
+        Alignment.TopStart, Alignment.CenterStart, Alignment.BottomStart -> 0.08f
+        else -> 0.5f
+    }
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+                onClick = onDismiss
+            ),
+        contentAlignment = alignment
+    ) {
+        LiquidGlassPanel(
+            modifier = Modifier
+                .statusBarsPadding()
+                .padding(top = topMargin, start = horizontalMargin, end = horizontalMargin, bottom = 20.dp)
+                .widthIn(min = minWidth, max = maxWidth)
+                .graphicsLayer {
+                    val s = 0.92f + 0.08f * anim
+                    scaleX = s
+                    scaleY = s
+                    alpha = anim.coerceIn(0f, 1f)
+                    transformOrigin = androidx.compose.ui.graphics.TransformOrigin(pivotX, 0.05f)
+                }
+                .clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null,
+                    onClick = {}
+                ),
+            darkTheme = darkTheme,
+            cornerRadius = 20.dp
+        ) {
+            Column(modifier = Modifier.padding(horizontal = 18.dp, vertical = 16.dp)) {
+                AppleText(
+                    text = title,
+                    color = primaryText,
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    letterSpacing = (-0.2).sp
+                )
+                Spacer(Modifier.height(11.dp))
+                content()
+                if (actions != null) {
+                    Spacer(Modifier.height(14.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        actions()
+                    }
+                }
             }
         }
     }

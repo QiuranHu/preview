@@ -50,9 +50,9 @@ object PreviewMotion {
 object PreviewColors {
     val AppleBlue = Color(0xFF007AFF)
     val ThumbnailSelectedBlue = Color(0xFF0070F5) // Exact macOS 27 Preview sampled blue
-    val SidebarLightBg = Color(0xFFEFEFEE)        // Exact macOS 27 Preview warm sidebar gray
+    val SidebarLightBg = Color(0xFFEFEFEE)        // Exact Preview warm sidebar gray
     val SidebarDarkBg = Color(0xFF1E1E21)
-    val CanvasLightBg = Color(0xFFFFFFFF)         // Exact macOS 27 Preview luminous white canvas
+    val CanvasLightBg = Color(0xFFF2F2F4)         // Exact Preview soft canvas gray so white PDF pages stand out crisply
     val CanvasDarkBg = Color(0xFF141416)
     val TopBarLightBg = Color(0xCCFDFDFE)
     val TopBarDarkBg = Color(0xCC1C1C1E)

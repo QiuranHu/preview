@@ -1,5 +1,6 @@
 #include "pdfium_common.h"
 #include <algorithm>
+#include <cmath>
 #include <cstdio>
 
 extern "C" {
@@ -120,14 +121,15 @@ Java_com_apple_preview_pdfengine_PdfiumNative_nativeAddMarkupAnnotation(
         FPDF_ClosePage(page);
         return JNI_FALSE;
     }
+    FPDFAnnot_SetFlags(annot, FPDF_ANNOT_FLAG_PRINT);
     FPDFAnnot_SetColor(annot, FPDFANNOT_COLORTYPE_Color, r, g, b, a);
 
     FS_RECTF bounds{w, 0.0f, 0.0f, hPt};
     for (int i = 0; i + 3 < count; i += 4) {
-        float pl = rects[i] * w;
-        float pt = (1.0f - rects[i + 1]) * hPt;
-        float pr = rects[i + 2] * w;
-        float pb = (1.0f - rects[i + 3]) * hPt;
+        float pl = std::min(rects[i], rects[i + 2]) * w;
+        float pr = std::max(rects[i], rects[i + 2]) * w;
+        float pb = (1.0f - std::max(rects[i + 1], rects[i + 3])) * hPt;
+        float pt = (1.0f - std::min(rects[i + 1], rects[i + 3])) * hPt;
         FS_QUADPOINTSF qp{pl, pt, pr, pt, pl, pb, pr, pb};
         FPDFAnnot_AppendAttachmentPoints(annot, &qp);
         bounds.left = std::min(bounds.left, pl);
@@ -140,6 +142,7 @@ Java_com_apple_preview_pdfengine_PdfiumNative_nativeAddMarkupAnnotation(
         FPDFAnnot_SetStringValue(annot, "Contents", contents.data());
     }
     FPDFPage_CloseAnnot(annot);
+    FPDFPage_GenerateContent(page);
     FPDF_ClosePage(page);
     return JNI_TRUE;
 }
@@ -167,10 +170,12 @@ Java_com_apple_preview_pdfengine_PdfiumNative_nativeAddStickyNote(
     float cx = normX * w;
     float cy = (1.0f - normY) * hPt;
     FS_RECTF rect{cx - 12.0f, cy + 12.0f, cx + 12.0f, cy - 12.0f};
+    FPDFAnnot_SetFlags(annot, FPDF_ANNOT_FLAG_PRINT);
     FPDFAnnot_SetRect(annot, &rect);
     FPDFAnnot_SetColor(annot, FPDFANNOT_COLORTYPE_Color, r, g, b, 255);
     FPDFAnnot_SetStringValue(annot, "Contents", contents.data());
     FPDFPage_CloseAnnot(annot);
+    FPDFPage_GenerateContent(page);
     FPDF_ClosePage(page);
     return JNI_TRUE;
 }
@@ -205,6 +210,7 @@ Java_com_apple_preview_pdfengine_PdfiumNative_nativeAddInkAnnotation(
         FPDF_ClosePage(page);
         return JNI_FALSE;
     }
+    FPDFAnnot_SetFlags(annot, FPDF_ANNOT_FLAG_PRINT);
     FPDFAnnot_SetColor(annot, FPDFANNOT_COLORTYPE_Color, r, g, b, a);
     FPDFAnnot_SetBorder(annot, 0.0f, 0.0f, strokeWidthPt);
 
@@ -227,6 +233,7 @@ Java_com_apple_preview_pdfengine_PdfiumNative_nativeAddInkAnnotation(
     }
     FPDFAnnot_SetRect(annot, &bounds);
     FPDFPage_CloseAnnot(annot);
+    FPDFPage_GenerateContent(page);
     FPDF_ClosePage(page);
     return JNI_TRUE;
 }
@@ -249,16 +256,72 @@ Java_com_apple_preview_pdfengine_PdfiumNative_nativeAddShapeAnnotation(
     float w = FPDF_GetPageWidthF(page);
     float hPt = FPDF_GetPageHeightF(page);
 
+    // For SQUARE / CIRCLE / LINE, synthesize crisp vector Ink paths so PDFium ALWAYS generates a
+    // guaranteed-visible /AP appearance stream across PDFium, macOS Preview, Chrome & Acrobat!
+    if (subtype == FPDF_ANNOT_SQUARE || subtype == FPDF_ANNOT_CIRCLE || subtype == FPDF_ANNOT_LINE) {
+        FPDF_ANNOTATION annot = FPDFPage_CreateAnnot(page, FPDF_ANNOT_INK);
+        if (!annot) {
+            FPDF_ClosePage(page);
+            return JNI_FALSE;
+        }
+        FPDFAnnot_SetFlags(annot, FPDF_ANNOT_FLAG_PRINT);
+        FPDFAnnot_SetColor(annot, FPDFANNOT_COLORTYPE_Color, sr, sg, sb, sa);
+        FPDFAnnot_SetBorder(annot, 0.0f, 0.0f, strokeWidthPt);
+
+        std::vector<FS_POINTF> pts;
+        float x0 = lNorm * w;
+        float y0 = (1.0f - tNorm) * hPt;
+        float x1 = rNorm * w;
+        float y1 = (1.0f - bNorm) * hPt;
+
+        if (subtype == FPDF_ANNOT_LINE) {
+            pts.push_back({x0, y0});
+            pts.push_back({x1, y1});
+        } else if (subtype == FPDF_ANNOT_SQUARE) {
+            float pl = std::min(x0, x1), pr = std::max(x0, x1);
+            float pb = std::min(y0, y1), pt = std::max(y0, y1);
+            pts = {{pl, pt}, {pr, pt}, {pr, pb}, {pl, pb}, {pl, pt}};
+        } else {
+            float cx = (x0 + x1) * 0.5f;
+            float cy = (y0 + y1) * 0.5f;
+            float rx = std::abs(x1 - x0) * 0.5f;
+            float ry = std::abs(y1 - y0) * 0.5f;
+            const int segs = 48;
+            pts.reserve(segs + 1);
+            for (int i = 0; i <= segs; ++i) {
+                float ang = (2.0f * 3.14159265f * i) / segs;
+                pts.push_back({cx + rx * std::cos(ang), cy + ry * std::sin(ang)});
+            }
+        }
+        FPDFAnnot_AddInkStroke(annot, pts.data(), pts.size());
+
+        FS_RECTF bounds{
+            std::min(x0, x1) - strokeWidthPt,
+            std::max(y0, y1) + strokeWidthPt,
+            std::max(x0, x1) + strokeWidthPt,
+            std::min(y0, y1) - strokeWidthPt
+        };
+        FPDFAnnot_SetRect(annot, &bounds);
+        if (contents.size() > 1) {
+            FPDFAnnot_SetStringValue(annot, "Contents", contents.data());
+        }
+        FPDFPage_CloseAnnot(annot);
+        FPDFPage_GenerateContent(page);
+        FPDF_ClosePage(page);
+        return JNI_TRUE;
+    }
+
     FPDF_ANNOTATION annot = FPDFPage_CreateAnnot(page, subtype);
     if (!annot) {
         FPDF_ClosePage(page);
         return JNI_FALSE;
     }
+    FPDFAnnot_SetFlags(annot, FPDF_ANNOT_FLAG_PRINT);
     FS_RECTF rect{
-        lNorm * w,
-        (1.0f - tNorm) * hPt,
-        rNorm * w,
-        (1.0f - bNorm) * hPt
+        std::min(lNorm, rNorm) * w,
+        (1.0f - std::min(tNorm, bNorm)) * hPt,
+        std::max(lNorm, rNorm) * w,
+        (1.0f - std::max(tNorm, bNorm)) * hPt
     };
     FPDFAnnot_SetRect(annot, &rect);
     FPDFAnnot_SetColor(annot, FPDFANNOT_COLORTYPE_Color, sr, sg, sb, sa);
@@ -278,6 +341,7 @@ Java_com_apple_preview_pdfengine_PdfiumNative_nativeAddShapeAnnotation(
         FPDFAnnot_SetStringValue(annot, "DA", daUtf16.data());
     }
     FPDFPage_CloseAnnot(annot);
+    FPDFPage_GenerateContent(page);
     FPDF_ClosePage(page);
     return JNI_TRUE;
 }

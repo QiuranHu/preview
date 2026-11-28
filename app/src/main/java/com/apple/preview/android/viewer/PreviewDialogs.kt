@@ -33,9 +33,13 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.apple.preview.android.settings.PreviewSettings
+import com.apple.preview.android.settings.SidebarHighlightColor
+import com.apple.preview.android.settings.SidebarHighlightMode
+import com.apple.preview.android.settings.SidebarHighlightSettingsSection
 import com.apple.preview.liquidglass.AppleActionButton
+import com.apple.preview.liquidglass.AppleGlassPopoverPanel
 import com.apple.preview.liquidglass.AppleHairlineDivider
-import com.apple.preview.liquidglass.AppleModalDialog
 import com.apple.preview.liquidglass.AppleSwitch
 import com.apple.preview.liquidglass.AppleText
 import com.apple.preview.liquidglass.AppleTextField
@@ -44,9 +48,12 @@ import com.apple.preview.liquidglass.PreviewColors
 @Composable
 fun DocumentInspectorDialog(
     state: ReaderUiState,
+    settings: PreviewSettings = PreviewSettings(),
     darkTheme: Boolean,
     onToggleTheme: () -> Unit,
     onToggleDarkInvert: () -> Unit,
+    onSelectHighlightMode: (SidebarHighlightMode) -> Unit = {},
+    onSelectHighlightColor: (SidebarHighlightColor) -> Unit = {},
     onSavePdf: () -> Unit,
     onPrintPdf: () -> Unit,
     onDismiss: () -> Unit
@@ -57,13 +64,18 @@ fun DocumentInspectorDialog(
     val sizeMmW = (state.currentPageSize.widthPt * 25.4f / 72f).toInt()
     val sizeMmH = (state.currentPageSize.heightPt * 25.4f / 72f).toInt()
 
-    AppleModalDialog(
+    AppleGlassPopoverPanel(
         title = "通用检查器",
         darkTheme = darkTheme,
+        alignment = Alignment.TopEnd,
+        topMargin = 54.dp,
+        horizontalMargin = 14.dp,
+        minWidth = 300.dp,
+        maxWidth = 344.dp,
         onDismiss = onDismiss,
         actions = {
             AppleActionButton("打印", onClick = { onPrintPdf(); onDismiss() }, darkTheme = darkTheme)
-            AppleActionButton("保存 PDF", onClick = { onSavePdf(); onDismiss() }, darkTheme = darkTheme)
+            AppleActionButton("保存", onClick = { onSavePdf(); onDismiss() }, darkTheme = darkTheme)
             AppleActionButton("完成", onClick = onDismiss, primary = true, darkTheme = darkTheme)
         }
     ) {
@@ -98,6 +110,15 @@ fun DocumentInspectorDialog(
             AppleText("夜间护眼反色页面", color = primaryText, fontSize = 13.5.sp)
             AppleSwitch(checked = state.darkInvertPages, onCheckedChange = { onToggleDarkInvert() }, darkTheme = darkTheme)
         }
+        Spacer(Modifier.height(10.dp))
+        AppleHairlineDivider(darkTheme)
+        Spacer(Modifier.height(10.dp))
+        SidebarHighlightSettingsSection(
+            settings = settings,
+            darkTheme = darkTheme,
+            onSelectMode = onSelectHighlightMode,
+            onSelectColor = onSelectHighlightColor
+        )
     }
 }
 
@@ -133,9 +154,13 @@ fun JumpToPageDialog(
     onDismiss: () -> Unit
 ) {
     var input by remember { mutableStateOf("${currentPage + 1}") }
-    AppleModalDialog(
+    AppleGlassPopoverPanel(
         title = "前往页面",
         darkTheme = darkTheme,
+        alignment = Alignment.TopCenter,
+        topMargin = 56.dp,
+        minWidth = 264.dp,
+        maxWidth = 304.dp,
         onDismiss = onDismiss,
         actions = {
             AppleActionButton("取消", onClick = onDismiss, darkTheme = darkTheme)
@@ -170,9 +195,13 @@ fun PointTextInputDialog(
     onDismiss: () -> Unit
 ) {
     var text by remember { mutableStateOf("") }
-    AppleModalDialog(
+    AppleGlassPopoverPanel(
         title = if (isTextBox) "添加文本框" else "添加便签批注",
         darkTheme = darkTheme,
+        alignment = Alignment.TopCenter,
+        topMargin = 72.dp,
+        minWidth = 296.dp,
+        maxWidth = 348.dp,
         onDismiss = onDismiss,
         actions = {
             AppleActionButton("取消", onClick = onDismiss, darkTheme = darkTheme)
@@ -205,9 +234,13 @@ fun SignaturePadDialog(
     val strokes = remember { mutableStateListOf<List<Pair<Float, Float>>>() }
     val activeStroke = remember { mutableStateListOf<Pair<Float, Float>>() }
 
-    AppleModalDialog(
+    AppleGlassPopoverPanel(
         title = "创建手写签名",
         darkTheme = darkTheme,
+        alignment = Alignment.TopCenter,
+        topMargin = 68.dp,
+        minWidth = 320.dp,
+        maxWidth = 388.dp,
         onDismiss = onDismiss,
         actions = {
             AppleActionButton("清除", onClick = { strokes.clear(); activeStroke.clear() }, darkTheme = darkTheme)

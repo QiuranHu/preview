@@ -70,6 +70,9 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.apple.preview.android.settings.PreviewSettings
+import com.apple.preview.android.settings.SidebarHighlightColor
+import com.apple.preview.android.settings.SidebarHighlightMode
 import com.apple.preview.liquidglass.LiquidGlassHost
 import com.apple.preview.liquidglass.LiquidGlassPill
 import com.apple.preview.liquidglass.LiquidGlassPillDivider
@@ -83,8 +86,11 @@ import kotlin.math.roundToInt
 fun PreviewReaderScreen(
     viewModel: ReaderViewModel,
     state: ReaderUiState,
+    settings: PreviewSettings = PreviewSettings(),
     darkTheme: Boolean,
     onToggleTheme: () -> Unit,
+    onSelectHighlightMode: (SidebarHighlightMode) -> Unit = {},
+    onSelectHighlightColor: (SidebarHighlightColor) -> Unit = {},
     onExitToLibrary: () -> Unit
 ) {
     val context = LocalContext.current
@@ -99,6 +105,8 @@ fun PreviewReaderScreen(
     var portraitSidebarOpen by remember(state.book?.id) { mutableStateOf(false) }
     var portraitSearchOpen by remember(state.book?.id) { mutableStateOf(false) }
     var chromeVisible by remember(state.book?.id) { mutableStateOf(true) }
+    // Authentic macOS Preview focus tracking: clicking sidebar highlights in Accent color; clicking PDF detail switches to subtle graphite!
+    var sidebarFocused by remember(state.book?.id) { mutableStateOf(false) }
 
     // Keep chrome visible while markup, search, or floating sidebar is active
     val showChrome = isLandscapeDesktop || chromeVisible || state.markupBarVisible || portraitSearchOpen || portraitSidebarOpen || state.searchQuery.isNotEmpty()
@@ -149,6 +157,18 @@ fun PreviewReaderScreen(
         }
     }
 
+    // Authentic Preview search behavior: auto-jump to first match when a new search finds results!
+    var lastAutoJumpedQuery by remember { mutableStateOf("") }
+    LaunchedEffect(state.searchQuery, state.searchResults.size) {
+        val q = state.searchQuery.trim()
+        if (q.isEmpty()) {
+            lastAutoJumpedQuery = ""
+        } else if (q != lastAutoJumpedQuery && state.searchResults.isNotEmpty()) {
+            lastAutoJumpedQuery = q
+            scrollToPage(state.searchResults.first().pageIndex)
+        }
+    }
+
     val primaryText = if (darkTheme) PreviewColors.TextPrimaryDark else PreviewColors.TextPrimaryLight
     val secondaryText = if (darkTheme) PreviewColors.TextSecondaryDark else PreviewColors.TextSecondaryLight
 
@@ -159,7 +179,7 @@ fun PreviewReaderScreen(
         backdrop = {
             if (state.isLoading) {
                 Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                    AppleSpinner(modifier = Modifier.size(30.dp), color = PreviewColors.TextSecondaryLight)
+                    AppleSpinner(modifier = Modifier.size(30.dp), color = secondaryText)
                 }
             } else if (state.errorMessage != null) {
                 Box(modifier = Modifier.fillMaxSize().padding(32.dp), contentAlignment = Alignment.Center) {
@@ -172,11 +192,16 @@ fun PreviewReaderScreen(
                         PreviewSidebar(
                             state = state,
                             session = viewModel.session,
+                            settings = settings,
+                            sidebarFocused = sidebarFocused,
                             darkTheme = darkTheme,
                             floatingOverlay = false,
                             topContentPadding = 60.dp,
                             dockedWidth = 196.dp,
-                            onSelectPage = ::scrollToPage,
+                            onSelectPage = { page ->
+                                sidebarFocused = true
+                                scrollToPage(page)
+                            },
                             onSelectSearchResult = { idx ->
                                 viewModel.jumpToSearchResult(idx)?.let(::scrollToPage)
                             },
@@ -200,8 +225,9 @@ fun PreviewReaderScreen(
                             else -> topBarHeightDp + 20.dp
                         },
                         listState = listState,
-                        onPageChanged = { p, ratio -> viewModel.onPageChanged(p, ratio) },
+                        onPageChanged = { displayP, anchorP, ratio -> viewModel.onPageChanged(displayP, ratio, anchorP) },
                         onZoomChange = { viewModel.setZoom(it) },
+                        onFitWidthScaleResolved = { viewModel.updateFitWidthResolvedScale(it) },
                         onJumpToPage = ::scrollToPage,
                         onSelectWordAt = { p, x, y -> viewModel.selectWordAt(p, x, y) },
                         onSelectRange = { p, sx, sy, ex, ey -> viewModel.selectRange(p, sx, sy, ex, ey) },
@@ -216,6 +242,7 @@ fun PreviewReaderScreen(
                         onToggleChrome = {
                             if (!isLandscapeDesktop) chromeVisible = !chromeVisible
                         },
+                        onCanvasInteract = { sidebarFocused = false },
                         modifier = Modifier.weight(1f).fillMaxHeight().zIndex(0f)
                     )
                 }
@@ -252,20 +279,21 @@ fun PreviewReaderScreen(
                     Box(modifier = Modifier.fillMaxWidth()) {
                         if (isLandscapeDesktop) {
                             // Exact macOS 27 split top-bar surface: 196dp left column with divider INSIDE at end (0px step vs sidebar!)
+                            val sidebarDark = darkTheme || state.darkInvertPages
                             Row(modifier = Modifier.matchParentSize()) {
                                 if (state.sidebarVisible) {
                                     Box(
                                         modifier = Modifier
                                             .width(196.dp)
                                             .fillMaxHeight()
-                                            .background(if (darkTheme) PreviewColors.SidebarDarkBg else PreviewColors.SidebarLightBg)
+                                            .background(if (sidebarDark) PreviewColors.SidebarDarkBg else PreviewColors.SidebarLightBg)
                                     ) {
                                         Box(
                                             modifier = Modifier
                                                 .align(Alignment.CenterEnd)
                                                 .width(0.75.dp)
                                                 .fillMaxHeight()
-                                                .background(if (darkTheme) PreviewColors.DividerDark else PreviewColors.DividerLight)
+                                                .background(if (sidebarDark) PreviewColors.DividerDark else PreviewColors.DividerLight)
                                         )
                                     }
                                 }
@@ -331,8 +359,10 @@ fun PreviewReaderScreen(
                             onZoomOut = { viewModel.zoomOut() },
                             onZoomReset = { viewModel.zoomReset() },
                             onZoomIn = { viewModel.zoomIn() },
+                            onSetZoom = { viewModel.setZoom(it) },
+                            onToggleFitWidth = { viewModel.setFitWidthMode(!state.fitWidthMode) },
                             onSelectHighlight = { opt, type -> viewModel.setHighlightColor(opt, type) },
-                            onToggleHighlightTool = { viewModel.selectMarkupTool(MarkupTool.HIGHLIGHT) },
+                            onToggleHighlightTool = { viewModel.toggleOrApplyHighlight() },
                             onCycleViewMode = { newMode ->
                                 val keepPage = state.currentPage
                                 viewModel.setViewMode(newMode)
@@ -343,7 +373,9 @@ fun PreviewReaderScreen(
                                     }
                                 }
                             },
+                            onToggleRectSelect = { viewModel.selectMarkupTool(MarkupTool.RECTANGLE) },
                             onRotateLeft = { viewModel.rotatePage(state.currentPage, -1) },
+                            onToggleFormFill = { viewModel.selectMarkupTool(MarkupTool.TEXT_BOX) },
                             onToggleBookmark = { viewModel.toggleCurrentPageBookmark() },
                             onToggleMarkupBar = { viewModel.toggleMarkupBar() },
                             onOpenInspector = { viewModel.setShowInspector(!state.showInspector) },
@@ -405,6 +437,8 @@ fun PreviewReaderScreen(
                     PreviewSidebar(
                         state = state,
                         session = viewModel.session,
+                        settings = settings,
+                        sidebarFocused = true,
                         darkTheme = darkTheme,
                         floatingOverlay = true,
                         topContentPadding = 6.dp,
@@ -542,9 +576,12 @@ fun PreviewReaderScreen(
             if (state.showInspector) {
                 DocumentInspectorDialog(
                     state = state,
+                    settings = settings,
                     darkTheme = darkTheme,
                     onToggleTheme = onToggleTheme,
                     onToggleDarkInvert = { viewModel.toggleDarkInvert() },
+                    onSelectHighlightMode = onSelectHighlightMode,
+                    onSelectHighlightColor = onSelectHighlightColor,
                     onSavePdf = { viewModel.savePdfChanges() },
                     onPrintPdf = {
                         val pm = context.getSystemService(Context.PRINT_SERVICE) as PrintManager

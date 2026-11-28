@@ -96,9 +96,14 @@ class PdfDocumentSession private constructor(
         List(titles.size) { i -> PdfOutlineNode(titles[i], pages[i], levels[i]) }
     }
 
-    suspend fun renderThumbnail(pageIndex: Int, widthPx: Int, cacheDir: File? = null): Bitmap? {
+    suspend fun renderThumbnail(
+        pageIndex: Int,
+        widthPx: Int,
+        cacheDir: File? = null,
+        darkInvert: Boolean = false
+    ): Bitmap? {
         val rev = revisionCounter.get()
-        val key = "p${pageIndex}_t${widthPx}_r$rev"
+        val key = "p${pageIndex}_t${widthPx}_d${if (darkInvert) 1 else 0}_r$rev"
         thumbBitmapCache.get(key)?.let { return it }
         return withContext(dispatcher) {
             if (closed.get() || pageIndex !in 0 until pageCount) return@withContext null
@@ -109,7 +114,7 @@ class PdfDocumentSession private constructor(
             val heightPx = (widthPx / size.aspectRatio).toInt().coerceIn(32, 1024)
             val bmp = Bitmap.createBitmap(widthPx, heightPx, Bitmap.Config.ARGB_8888)
             val ok = PdfiumNative.nativeRenderPageRegion(
-                docPtr, pageIndex, bmp, 0, 0, widthPx, heightPx, 0, true, false
+                docPtr, pageIndex, bmp, 0, 0, widthPx, heightPx, 0, true, darkInvert
             )
             if (ok) {
                 thumbBitmapCache.put(key, bmp)
@@ -176,7 +181,7 @@ class PdfDocumentSession private constructor(
 
     suspend fun getCharIndexAt(pageIndex: Int, normX: Float, normY: Float): Int = withContext(dispatcher) {
         if (closed.get()) return@withContext -1
-        PdfiumNative.nativeGetCharIndexAtPos(docPtr, pageIndex, normX, normY, 0.025f, 0.025f)
+        PdfiumNative.nativeGetCharIndexAtPos(docPtr, pageIndex, normX, normY, 0.055f, 0.045f)
     }
 
     suspend fun getTextSelection(pageIndex: Int, startIdx: Int, endIdx: Int): TextSelectionResult? =

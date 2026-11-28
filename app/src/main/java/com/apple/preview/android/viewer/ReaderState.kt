@@ -66,6 +66,7 @@ data class ReaderUiState(
     val initialScrollPage: Int = 0,
     val initialScrollOffsetRatio: Float = 0f,
     val zoomScale: Float = 1f,
+    val fitWidthMode: Boolean = false,
     val viewMode: PdfViewMode = PdfViewMode.CONTINUOUS,
     val sidebarVisible: Boolean = true,
     val sidebarTab: SidebarTab = SidebarTab.THUMBNAILS,

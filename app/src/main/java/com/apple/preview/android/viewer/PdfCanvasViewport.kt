@@ -101,6 +101,7 @@ import com.apple.preview.pdfengine.PdfAnnotationType
 import com.apple.preview.pdfengine.PdfDocumentSession
 import com.apple.preview.pdfengine.PdfLinkTarget
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.firstOrNull
 import kotlinx.coroutines.launch
 
 @Composable
@@ -110,8 +111,9 @@ fun PdfCanvasViewport(
     darkTheme: Boolean,
     topPadding: Dp,
     listState: LazyListState,
-    onPageChanged: (Int, Float) -> Unit,
+    onPageChanged: (displayPage: Int, anchorPage: Int, anchorOffsetRatio: Float) -> Unit,
     onZoomChange: (Float) -> Unit,
+    onFitWidthScaleResolved: (Float) -> Unit = {},
     onJumpToPage: (Int) -> Unit,
     onSelectWordAt: (Int, Float, Float) -> Unit,
     onSelectRange: (Int, Float, Float, Float, Float) -> Unit,
@@ -122,10 +124,12 @@ fun PdfCanvasViewport(
     onRequestPointText: (Int, Float, Float, Boolean) -> Unit,
     onStampSignature: (Int, Float, Float) -> Unit,
     onToggleChrome: () -> Unit = {},
+    onCanvasInteract: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val canvasBg = if (darkTheme) PreviewColors.CanvasDarkBg else PreviewColors.CanvasLightBg
     val context = LocalContext.current
+    val density = LocalDensity.current
     val haptic = LocalHapticFeedback.current
     val scope = rememberCoroutineScope()
 
@@ -138,6 +142,7 @@ fun PdfCanvasViewport(
     var hasRestoredInitial by remember(state.book?.id) { mutableStateOf(false) }
     val latestZoomScale by rememberUpdatedState(state.zoomScale)
     val latestOnZoomChange by rememberUpdatedState(onZoomChange)
+    val latestOnCanvasInteract by rememberUpdatedState(onCanvasInteract)
 
     // Smooth Apple spring zoom when double-tapping or tapping +/-; instant tracking when pinching
     val smoothZoom by animateFloatAsState(
@@ -158,46 +163,65 @@ fun PdfCanvasViewport(
         showZoomHud = false
     }
 
-    // Zero-flash jump directly to saved reading page AND exact paragraph scroll offset from last time!
-    val densityForRestore = LocalDensity.current
+    // Zero-flash exact pixel-level restore to saved reading position (even mid-boundary between two pages!)
     LaunchedEffect(state.book?.id, state.pageCount) {
         if (!hasRestoredInitial && state.pageCount > 0 && state.book != null) {
-            hasRestoredInitial = true
             val targetIdx = when (state.viewMode) {
                 PdfViewMode.TWO_PAGE -> state.initialScrollPage / 2
                 else -> state.initialScrollPage
             }.coerceIn(0, (state.pageCount - 1).coerceAtLeast(0))
-            val ratio = state.initialScrollOffsetRatio.coerceIn(0f, 0.92f)
-            val estItemHeightPx = with(densityForRestore) { 980.dp.toPx() }
-            val offsetPx = if (ratio > 0.01f) (estItemHeightPx * ratio).toInt() else 0
-            listState.scrollToItem(targetIdx, offsetPx)
+            val ratio = state.initialScrollOffsetRatio.coerceIn(0f, 0.99f)
+            // Step 1: jump to target item so LazyColumn measures its exact rendered height in px
+            listState.scrollToItem(targetIdx, 0)
+            if (ratio > 0.002f) {
+                val measuredHeight = kotlinx.coroutines.withTimeoutOrNull(400L) {
+                    snapshotFlow {
+                        listState.layoutInfo.visibleItemsInfo.firstOrNull { it.index == targetIdx }?.size
+                    }.firstOrNull { (it ?: 0) > 64 }
+                }
+                if (measuredHeight != null && measuredHeight > 64) {
+                    // Add spacing between pages (14dp) into stride for exact sub-pixel accuracy across page seams
+                    val spacingPx = with(density) { 14.dp.toPx() }
+                    val exactOffsetPx = ((measuredHeight + spacingPx) * ratio).toInt().coerceAtLeast(0)
+                    listState.scrollToItem(targetIdx, exactOffsetPx)
+                }
+            }
+            hasRestoredInitial = true
         }
     }
 
-    // Track the dominant visible page centered in viewport (Apple Preview behavior: never stuck on sliver behind top bar)
-    LaunchedEffect(listState, state.viewMode, state.pageCount) {
-        if (state.viewMode == PdfViewMode.SINGLE) return@LaunchedEffect
+    // Track dominant visible page (for instant macOS Preview header/sidebar sync) AND exact top-anchor offset (for exact pixel resume!)
+    LaunchedEffect(listState, state.viewMode, state.pageCount, hasRestoredInitial, topPadding) {
+        if (state.viewMode == PdfViewMode.SINGLE || !hasRestoredInitial) return@LaunchedEffect
+        val topInsetPx = with(density) { topPadding.toPx() }.toInt()
+        val spacingPx = with(density) { 14.dp.toPx() }
         snapshotFlow {
             val layout = listState.layoutInfo
             val items = layout.visibleItemsInfo
-            val centerY = (layout.viewportStartOffset + layout.viewportEndOffset) / 2
-            val dominant = items.firstOrNull { centerY in it.offset..(it.offset + it.size) }
-                ?: items.maxByOrNull { item ->
-                    val visTop = maxOf(item.offset, layout.viewportStartOffset)
-                    val visBottom = minOf(item.offset + item.size, layout.viewportEndOffset)
-                    (visBottom - visTop).coerceAtLeast(0)
-                }
-            val idx = dominant?.index ?: listState.firstVisibleItemIndex
-            val itemH = (dominant?.size ?: 1).coerceAtLeast(1)
-            val offset = if (idx == listState.firstVisibleItemIndex) listState.firstVisibleItemScrollOffset else 0
-            val ratio = (offset.toFloat() / itemH.toFloat()).coerceIn(0f, 1f)
-            val page = if (state.viewMode == PdfViewMode.TWO_PAGE) idx * 2 else idx
-            page to ratio
+            val visStart = layout.viewportStartOffset + topInsetPx
+            val visEnd = layout.viewportEndOffset
+            val dominant = items.maxByOrNull { item ->
+                val visTop = maxOf(item.offset, visStart)
+                val visBottom = minOf(item.offset + item.size, visEnd)
+                (visBottom - visTop).coerceAtLeast(0)
+            }
+            val displayIdx = dominant?.index ?: listState.firstVisibleItemIndex
+            val anchorIdx = listState.firstVisibleItemIndex
+            val anchorItem = items.firstOrNull { it.index == anchorIdx }
+            val stride = ((anchorItem?.size ?: 1) + spacingPx).coerceAtLeast(1f)
+            val anchorRatio = (listState.firstVisibleItemScrollOffset.toFloat() / stride).coerceIn(0f, 0.99f)
+            val displayPage = if (state.viewMode == PdfViewMode.TWO_PAGE) displayIdx * 2 else displayIdx
+            val anchorPage = if (state.viewMode == PdfViewMode.TWO_PAGE) anchorIdx * 2 else anchorIdx
+            Triple(displayPage, anchorPage, anchorRatio)
         }
             .distinctUntilChanged()
-            .collect { (page, ratio) ->
+            .collect { (displayPage, anchorPage, anchorRatio) ->
                 if (state.pageCount > 0) {
-                    onPageChanged(page.coerceIn(0, state.pageCount - 1), ratio)
+                    onPageChanged(
+                        displayPage.coerceIn(0, state.pageCount - 1),
+                        anchorPage.coerceIn(0, state.pageCount - 1),
+                        anchorRatio
+                    )
                 }
             }
     }
@@ -212,6 +236,7 @@ fun PdfCanvasViewport(
                 if (state.activeTool == MarkupTool.NONE) {
                     awaitEachGesture {
                         awaitFirstDown(requireUnconsumed = false)
+                        latestOnCanvasInteract()
                         var currentScale = latestZoomScale
                         var gestureZoomed = false
                         do {
@@ -253,10 +278,20 @@ fun PdfCanvasViewport(
                 // Full edge-hugging book reading width in portrait; comfortable max width in wide landscape
                 val horizontalMargin = if (viewportWidthDp < 900.dp) 18.dp else 36.dp
                 val basePageWidth = (viewportWidthDp - horizontalMargin).coerceAtMost(840.dp)
-                val scaledWidth = (basePageWidth * smoothZoom).coerceAtMost(viewportWidthDp * 3.5f)
-                val settledWidth = (basePageWidth * settledZoom).coerceAtMost(viewportWidthDp * 3.5f)
+                // Fit-to-Width dynamically resolves exact scale that hugs viewport width with zero horizontal overflow
+                val fitWidthScale = ((viewportWidthDp - 16.dp) / basePageWidth).coerceIn(0.8f, 3.0f)
+                LaunchedEffect(state.fitWidthMode, fitWidthScale) {
+                    if (state.fitWidthMode) {
+                        panOffsetX = 0f
+                        onFitWidthScaleResolved(fitWidthScale)
+                    }
+                }
+                val effectiveSmoothZoom = if (state.fitWidthMode) fitWidthScale else smoothZoom
+                val effectiveSettledZoom = if (state.fitWidthMode) fitWidthScale else settledZoom
+                val scaledWidth = (basePageWidth * effectiveSmoothZoom).coerceAtMost(viewportWidthDp * 3.5f)
+                val settledWidth = (basePageWidth * effectiveSettledZoom).coerceAtMost(viewportWidthDp * 3.5f)
                 val renderPx = with(density) { settledWidth.toPx().toInt().coerceIn(520, 2000) }
-                val maxPanPx = with(density) { ((scaledWidth - viewportWidthDp).toPx() / 2f).coerceAtLeast(0f) }
+                val maxPanPx = if (state.fitWidthMode) 0f else with(density) { ((scaledWidth - viewportWidthDp).toPx() / 2f).coerceAtLeast(0f) }
                 val clampedPanX = panOffsetX.coerceIn(-maxPanPx, maxPanPx)
                 LaunchedEffect(maxPanPx) {
                     currentMaxPanPx = maxPanPx
@@ -265,6 +300,7 @@ fun PdfCanvasViewport(
 
                 LazyColumn(
                     state = listState,
+                    userScrollEnabled = state.activeTool == MarkupTool.NONE,
                     modifier = Modifier.fillMaxSize().clipToBounds(),
                     contentPadding = PaddingValues(top = topPadding + 4.dp, bottom = 84.dp),
                     verticalArrangement = Arrangement.spacedBy(14.dp),
@@ -325,6 +361,7 @@ fun PdfCanvasViewport(
 
                 LazyColumn(
                     state = listState,
+                    userScrollEnabled = state.activeTool == MarkupTool.NONE,
                     modifier = Modifier.fillMaxSize().clipToBounds(),
                     contentPadding = PaddingValues(top = topPadding + 4.dp, bottom = 48.dp),
                     verticalArrangement = Arrangement.spacedBy(14.dp),
@@ -397,10 +434,19 @@ fun PdfCanvasViewport(
                 val availH = (viewportHeightDp - topPadding - 32.dp).coerceAtLeast(240.dp)
                 val pageAspect = state.currentPageSize.aspectRatio.coerceIn(0.45f, 2.2f)
                 val fitBaseW = minOf((viewportWidthDp - 112.dp).coerceAtMost(760.dp), availH * pageAspect)
-                val singleW = fitBaseW * smoothZoom
-                val settledSingleW = fitBaseW * settledZoom
+                val singleFitWidthScale = ((viewportWidthDp - 16.dp) / fitBaseW).coerceIn(0.8f, 3.0f)
+                LaunchedEffect(state.fitWidthMode, singleFitWidthScale) {
+                    if (state.fitWidthMode) {
+                        panOffsetX = 0f
+                        onFitWidthScaleResolved(singleFitWidthScale)
+                    }
+                }
+                val effectiveSingleSmooth = if (state.fitWidthMode) singleFitWidthScale else smoothZoom
+                val effectiveSingleSettled = if (state.fitWidthMode) singleFitWidthScale else settledZoom
+                val singleW = fitBaseW * effectiveSingleSmooth
+                val settledSingleW = fitBaseW * effectiveSingleSettled
                 val renderPx = with(density) { settledSingleW.toPx().toInt().coerceIn(500, 1900) }
-                val maxPanPx = with(density) { ((singleW - viewportWidthDp).toPx() / 2f).coerceAtLeast(0f) }
+                val maxPanPx = if (state.fitWidthMode) 0f else with(density) { ((singleW - viewportWidthDp).toPx() / 2f).coerceAtLeast(0f) }
                 val clampedPanX = panOffsetX.coerceIn(-maxPanPx, maxPanPx)
                 LaunchedEffect(maxPanPx) {
                     currentMaxPanPx = maxPanPx
@@ -554,7 +600,7 @@ fun PdfCanvasViewport(
         ) {
             LiquidGlassPill(darkTheme = darkTheme, height = 32.dp, horizontalPadding = 14.dp) {
                 AppleText(
-                    text = "${(smoothZoom * 100).toInt()}%",
+                    text = if (state.fitWidthMode) "适合宽度 · ${(smoothZoom * 100).toInt()}%" else "${(smoothZoom * 100).toInt()}%",
                     color = if (darkTheme) Color.White else PreviewColors.TextPrimaryLight,
                     fontSize = 12.sp,
                     fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold,
@@ -602,8 +648,13 @@ private fun PdfInteractivePageCard(
     }
     // Zero-flash Hi-DPI & annotation redraw: keep previous crisp bitmap until the new bitmap swaps in atomically!
     var pageBitmap by remember(session, pageIndex) { mutableStateOf<Bitmap?>(null) }
+    var pageAnnots by remember(session, pageIndex) { mutableStateOf<List<com.apple.preview.pdfengine.PdfAnnotationInfo>>(emptyList()) }
+    var openedNoteText by remember(session, pageIndex) { mutableStateOf<String?>(null) }
     LaunchedEffect(session, pageIndex, renderWidthPx, state.darkInvertPages, state.revision) {
         session?.renderPage(pageIndex, renderWidthPx, state.darkInvertPages)?.let { pageBitmap = it }
+    }
+    LaunchedEffect(session, pageIndex, state.revision) {
+        pageAnnots = session?.getPageAnnotations(pageIndex).orEmpty()
     }
 
     // Active drag drawing state
@@ -710,12 +761,16 @@ private fun PdfInteractivePageCard(
                                     latestOnSelectRange(pageIndex, s.first, s.second, e.first, e.second)
                                 }
                                 MarkupTool.RECTANGLE, MarkupTool.CIRCLE, MarkupTool.LINE -> if (s != null && e != null) {
-                                    val rect = NormalizedRect(
-                                        left = minOf(s.first, e.first),
-                                        top = minOf(s.second, e.second),
-                                        right = maxOf(s.first, e.first),
-                                        bottom = maxOf(s.second, e.second)
-                                    )
+                                    val rect = if (state.activeTool == MarkupTool.LINE) {
+                                        NormalizedRect(left = s.first, top = s.second, right = e.first, bottom = e.second)
+                                    } else {
+                                        NormalizedRect(
+                                            left = minOf(s.first, e.first),
+                                            top = minOf(s.second, e.second),
+                                            right = maxOf(s.first, e.first),
+                                            bottom = maxOf(s.second, e.second)
+                                        )
+                                    }
                                     val type = when (state.activeTool) {
                                         MarkupTool.RECTANGLE -> PdfAnnotationType.SQUARE
                                         MarkupTool.CIRCLE -> PdfAnnotationType.CIRCLE
@@ -810,6 +865,84 @@ private fun PdfInteractivePageCard(
                     )
                     MarkupTool.HIGHLIGHT -> drawRect(state.highlightColor.composeColor, tl, sz)
                     else -> Unit
+                }
+            }
+        }
+
+        // Interactive overlay for Sticky Notes & CJK FreeText boxes (guaranteed crisp PingFang/SF Pro rendering!)
+        if (pageAnnots.any { it.type == PdfAnnotationType.TEXT_NOTE || it.type == PdfAnnotationType.FREE_TEXT }) {
+            BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+                val cardW = maxWidth
+                val cardH = maxHeight
+                pageAnnots.forEach { annot ->
+                    when (annot.type) {
+                        PdfAnnotationType.TEXT_NOTE -> {
+                            Box(
+                                modifier = Modifier
+                                    .padding(
+                                        start = (cardW * annot.rect.left.coerceIn(0f, 0.92f)),
+                                        top = (cardH * annot.rect.top.coerceIn(0f, 0.92f))
+                                    )
+                                    .size(22.dp)
+                                    .shadow(3.dp, RoundedCornerShape(5.dp))
+                                    .clip(RoundedCornerShape(5.dp))
+                                    .background(Color(0xFFFFD60A))
+                                    .border(0.8.dp, Color(0xFFD4A000), RoundedCornerShape(5.dp))
+                                    .clickable {
+                                        openedNoteText = annot.contents.ifBlank { "（空便签）" }
+                                    },
+                                contentAlignment = Alignment.Center
+                            ) {
+                                AppleIcon(
+                                    drawableRes = SfSymbols.StickyNote,
+                                    contentDescription = "便签",
+                                    tint = Color(0xFF5C4300),
+                                    modifier = Modifier.size(13.dp)
+                                )
+                            }
+                        }
+                        PdfAnnotationType.FREE_TEXT -> {
+                            if (annot.contents.isNotBlank()) {
+                                Box(
+                                    modifier = Modifier
+                                        .padding(
+                                            start = (cardW * annot.rect.left.coerceIn(0f, 0.85f)),
+                                            top = (cardH * annot.rect.top.coerceIn(0f, 0.92f))
+                                        )
+                                        .clip(RoundedCornerShape(4.dp))
+                                        .background(if (state.darkInvertPages) Color(0xAA1E1E22) else Color(0xCCFFFFFF))
+                                        .padding(horizontal = 4.dp, vertical = 2.dp)
+                                ) {
+                                    AppleText(
+                                        text = annot.contents,
+                                        color = if (state.darkInvertPages) Color.White else Color(annot.colorArgb).copy(alpha = 1f),
+                                        fontSize = 13.sp,
+                                        fontWeight = androidx.compose.ui.text.font.FontWeight.Medium
+                                    )
+                                }
+                            }
+                        }
+                        else -> Unit
+                    }
+                }
+                openedNoteText?.let { note ->
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.TopCenter)
+                            .padding(top = 12.dp, start = 16.dp, end = 16.dp)
+                            .shadow(10.dp, RoundedCornerShape(12.dp))
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(Color(0xFFFFF5C0))
+                            .border(0.75.dp, Color(0xFFD8B84A), RoundedCornerShape(12.dp))
+                            .clickable { openedNoteText = null }
+                            .padding(horizontal = 12.dp, vertical = 9.dp)
+                    ) {
+                        AppleText(
+                            text = "便签：$note（轻点关闭）",
+                            color = Color(0xFF3A2D00),
+                            fontSize = 12.5.sp
+                        )
+                    }
                 }
             }
         }
