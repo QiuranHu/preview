@@ -24,6 +24,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -64,6 +65,7 @@ import com.apple.preview.liquidglass.LiquidGlassPanel
 import com.apple.preview.liquidglass.PreviewColors
 import com.apple.preview.liquidglass.PreviewDropdownMenu
 import com.apple.preview.liquidglass.PreviewMotion
+import com.apple.preview.liquidglass.rememberBottomCornerSafeInset
 import com.apple.preview.pdfengine.PdfDocumentSession
 import com.apple.preview.pdfengine.PdfSearchResult
 
@@ -331,11 +333,17 @@ private fun ThumbnailSidebarList(
         }
     }
 
+    val bottomCornerSafe = rememberBottomCornerSafeInset(minFallback = 12.dp)
     Box(modifier = Modifier.fillMaxSize()) {
         LazyColumn(
             state = listState,
             modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(top = 8.dp, bottom = 46.dp, start = 11.dp, end = 11.dp),
+            contentPadding = PaddingValues(
+                top = 8.dp,
+                bottom = 64.dp + bottomCornerSafe,
+                start = 11.dp,
+                end = 11.dp
+            ),
             verticalArrangement = Arrangement.spacedBy(8.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
@@ -521,7 +529,13 @@ private fun ThumbnailSidebarList(
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = if (floatingOverlay) 14.dp else 12.dp, vertical = if (floatingOverlay) 11.dp else 9.dp),
+                    .then(if (!floatingOverlay) Modifier.navigationBarsPadding() else Modifier)
+                    .padding(
+                        start = if (floatingOverlay) 16.dp else maxOf(16.dp, bottomCornerSafe),
+                        end = if (floatingOverlay) 16.dp else 14.dp,
+                        top = 10.dp,
+                        bottom = if (floatingOverlay) 14.dp else maxOf(14.dp, bottomCornerSafe)
+                    ),
                 contentAlignment = Alignment.CenterStart
             ) {
                 Box(

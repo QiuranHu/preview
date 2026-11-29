@@ -30,15 +30,19 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
@@ -110,6 +114,7 @@ import com.apple.preview.liquidglass.LiquidGlassSegmentButton
 import com.apple.preview.liquidglass.PreviewColors
 import com.apple.preview.liquidglass.PreviewDropdownMenu
 import com.apple.preview.liquidglass.PreviewMotion
+import com.apple.preview.liquidglass.rememberBottomCornerSafeInset
 import com.apple.preview.liquidglass.rememberAppleFontFamily
 import com.apple.preview.storage.BookEntity
 import java.io.File
@@ -176,6 +181,9 @@ fun LibraryScreen(
     var portraitSearchExpanded by remember { mutableStateOf(false) }
     var sidebarVisible by remember { mutableStateOf(settings.homeSidebarDefaultOpen) }
     val showDockedSidebar = isLandscapeSplit && sidebarVisible
+    val statusBarTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
+    val navBarBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+    val bottomCornerSafe = rememberBottomCornerSafeInset(minFallback = 8.dp)
 
     BackHandler(
         enabled = !showSettingsPage && (
@@ -272,8 +280,8 @@ fun LibraryScreen(
                                         .padding(
                                             start = if (isLandscapeSplit) 30.dp else 22.dp,
                                             end = if (isLandscapeSplit) 30.dp else 22.dp,
-                                            top = if (isLandscapeSplit) 82.dp else 88.dp,
-                                            bottom = if (isLandscapeSplit) 48.dp else 108.dp
+                                            top = statusBarTop + (if (isLandscapeSplit) 64.dp else 68.dp),
+                                            bottom = navBarBottom + bottomCornerSafe + (if (isLandscapeSplit) 36.dp else 102.dp)
                                         )
                                 ) {
                                     if (!isLandscapeSplit) {
@@ -373,8 +381,8 @@ fun LibraryScreen(
                                 contentPadding = PaddingValues(
                                     start = if (isLandscapeSplit) 30.dp else 22.dp,
                                     end = if (isLandscapeSplit) 30.dp else 22.dp,
-                                    top = if (isLandscapeSplit) 82.dp else 88.dp,
-                                    bottom = if (isLandscapeSplit) 48.dp else 108.dp
+                                    top = statusBarTop + (if (isLandscapeSplit) 64.dp else 68.dp),
+                                    bottom = navBarBottom + bottomCornerSafe + (if (isLandscapeSplit) 36.dp else 102.dp)
                                 ),
                                 horizontalArrangement = Arrangement.spacedBy(if (isLandscapeSplit) 28.dp else 22.dp),
                                 verticalArrangement = Arrangement.spacedBy(26.dp)
@@ -636,8 +644,8 @@ fun LibraryScreen(
                                 contentPadding = PaddingValues(
                                     start = if (isLandscapeSplit) 18.dp else 18.dp,
                                     end = if (isLandscapeSplit) 18.dp else 18.dp,
-                                    top = if (isLandscapeSplit) 74.dp else 88.dp,
-                                    bottom = if (isLandscapeSplit) 50.dp else 108.dp
+                                    top = statusBarTop + (if (isLandscapeSplit) 56.dp else 68.dp),
+                                    bottom = navBarBottom + bottomCornerSafe + (if (isLandscapeSplit) 38.dp else 102.dp)
                                 )
                             ) {
                                 item(key = "list_header_block") {
@@ -1636,7 +1644,8 @@ private fun DockedAppleBrowserSidebar(
             )
         }
 
-        // Compact bottom Settings anchor matching macOS 27 Music footer (no extra bottom navigationBarsPadding gap)
+        // Bottom Settings anchor with hardware rounded-corner & gesture bar safe clearance
+        val sidebarCornerSafe = rememberBottomCornerSafeInset(minFallback = 8.dp)
         Box(
             modifier = Modifier
                 .fillMaxWidth()
@@ -1646,7 +1655,13 @@ private fun DockedAppleBrowserSidebar(
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 10.dp, vertical = 8.dp),
+                .navigationBarsPadding()
+                .padding(
+                    start = 10.dp,
+                    end = 10.dp,
+                    top = 8.dp,
+                    bottom = maxOf(10.dp, sidebarCornerSafe)
+                ),
             contentAlignment = Alignment.CenterStart
         ) {
             SidebarNavRow(

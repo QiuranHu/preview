@@ -30,12 +30,15 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
@@ -54,6 +57,7 @@ import androidx.compose.ui.zIndex
 import com.apple.preview.liquidglass.AppleIcon
 import com.apple.preview.liquidglass.AppleSpinner
 import com.apple.preview.liquidglass.AppleText
+import com.apple.preview.liquidglass.rememberBottomCornerSafeInset
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -119,6 +123,9 @@ fun PreviewReaderScreen(
     val showChrome = !settings.tapToToggleFullScreen || chromeVisible || state.markupBarVisible || portraitSearchOpen || portraitSidebarOpen || state.searchQuery.isNotEmpty()
     val effectiveSidebarOpen = if (isLandscapeDesktop) (state.sidebarVisible && showChrome) else (portraitSidebarOpen || state.searchQuery.isNotEmpty())
 
+    val statusBarTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
+    val bottomCornerSafe = rememberBottomCornerSafeInset(minFallback = 12.dp)
+
     val topBarHeightDp = when {
         !showChrome -> 0.dp
         !isLandscapeDesktop && (portraitSearchOpen || state.searchQuery.isNotEmpty()) && state.markupBarVisible -> 152.dp
@@ -128,9 +135,9 @@ fun PreviewReaderScreen(
     }
     val viewportTopPadding by animateDpAsState(
         targetValue = when {
-            !showChrome -> 24.dp
-            isLandscapeDesktop -> topBarHeightDp + 10.dp
-            else -> topBarHeightDp + 16.dp
+            !showChrome -> statusBarTop.coerceAtLeast(16.dp) + 8.dp
+            isLandscapeDesktop -> statusBarTop + topBarHeightDp + 10.dp
+            else -> statusBarTop + topBarHeightDp + 14.dp
         },
         animationSpec = PreviewMotion.appleSpring(),
         label = "viewportTopPadding"
@@ -212,7 +219,7 @@ fun PreviewReaderScreen(
                             sidebarFocused = sidebarFocused,
                             darkTheme = darkTheme,
                             floatingOverlay = false,
-                            topContentPadding = 60.dp,
+                            topContentPadding = statusBarTop + 58.dp,
                             dockedWidth = 196.dp,
                             onSelectPage = { page ->
                                 sidebarFocused = true
@@ -461,7 +468,7 @@ fun PreviewReaderScreen(
                         .align(Alignment.TopStart)
                         .statusBarsPadding()
                         .navigationBarsPadding()
-                        .padding(top = topBarHeightDp + 10.dp, bottom = 14.dp)
+                        .padding(top = topBarHeightDp + 10.dp, bottom = maxOf(16.dp, bottomCornerSafe))
                 ) {
                     PreviewSidebar(
                         state = state,

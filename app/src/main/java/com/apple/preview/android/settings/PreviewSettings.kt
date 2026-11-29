@@ -50,6 +50,7 @@ import com.apple.preview.liquidglass.AppleText
 import com.apple.preview.liquidglass.LiquidGlassCircleButton
 import com.apple.preview.liquidglass.LiquidGlassHost
 import com.apple.preview.liquidglass.PreviewColors
+import com.apple.preview.liquidglass.rememberBottomCornerSafeInset
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -250,6 +251,7 @@ fun SidebarHighlightSettingsSection(
     val s = appStrings()
     val primaryText = if (darkTheme) PreviewColors.TextPrimaryDark else PreviewColors.TextPrimaryLight
     val secondaryText = if (darkTheme) PreviewColors.TextSecondaryDark else PreviewColors.TextSecondaryLight
+    val bottomCornerSafe = rememberBottomCornerSafeInset(minFallback = 12.dp)
 
     // Language 3-segment native capsule switcher (System / 简体中文 / English)
     AppleText(
@@ -569,6 +571,7 @@ fun PreviewSettingsPage(
     val dividerColor = if (darkTheme) Color(0x22FFFFFF) else Color(0x14000000)
     val primaryText = if (darkTheme) PreviewColors.TextPrimaryDark else PreviewColors.TextPrimaryLight
     val secondaryText = if (darkTheme) PreviewColors.TextSecondaryDark else PreviewColors.TextSecondaryLight
+    val bottomCornerSafe = rememberBottomCornerSafeInset(minFallback = 12.dp)
     val cardShape = RoundedCornerShape(16.dp)
 
     val selectedColorName = when (settings.sidebarHighlightColor) {
@@ -608,8 +611,8 @@ fun PreviewSettingsPage(
                         .padding(
                             start = if (isWide) 28.dp else 16.dp,
                             end = if (isWide) 28.dp else 16.dp,
-                            top = if (isWide) 66.dp else 62.dp,
-                            bottom = if (isWide) 24.dp else 18.dp
+                            top = if (isWide) 68.dp else 64.dp,
+                            bottom = (if (isWide) 36.dp else 28.dp) + bottomCornerSafe
                         ),
                     verticalArrangement = Arrangement.spacedBy(20.dp)
                 ) {
