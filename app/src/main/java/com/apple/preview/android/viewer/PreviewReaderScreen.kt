@@ -115,9 +115,9 @@ fun PreviewReaderScreen(
     // Authentic macOS Preview focus tracking: clicking sidebar highlights in Accent color; clicking PDF detail switches to subtle graphite!
     var sidebarFocused by remember(state.book?.id) { mutableStateOf(false) }
 
-    // Keep chrome visible while markup, search, or floating sidebar is active
-    val showChrome = isLandscapeDesktop || chromeVisible || state.markupBarVisible || portraitSearchOpen || portraitSidebarOpen || state.searchQuery.isNotEmpty()
-    val effectiveSidebarOpen = if (isLandscapeDesktop) state.sidebarVisible else (portraitSidebarOpen || state.searchQuery.isNotEmpty())
+    // Keep chrome visible when tap-to-fullscreen is disabled (default) or while markup/search/sidebar is active
+    val showChrome = !settings.tapToToggleFullScreen || chromeVisible || state.markupBarVisible || portraitSearchOpen || portraitSidebarOpen || state.searchQuery.isNotEmpty()
+    val effectiveSidebarOpen = if (isLandscapeDesktop) (state.sidebarVisible && showChrome) else (portraitSidebarOpen || state.searchQuery.isNotEmpty())
 
     val topBarHeightDp = when {
         !showChrome -> 0.dp
@@ -204,7 +204,7 @@ fun PreviewReaderScreen(
             } else {
                 Row(modifier = Modifier.fillMaxSize()) {
                     // Landscape desktop: docked macOS 27 Preview sidebar ALWAYS composites above PDF canvas (zIndex = 2f)
-                    if (isLandscapeDesktop && state.sidebarVisible) {
+                    if (isLandscapeDesktop && state.sidebarVisible && showChrome) {
                         PreviewSidebar(
                             state = state,
                             session = viewModel.session,
@@ -261,7 +261,9 @@ fun PreviewReaderScreen(
                         onMoveResizeAnnotation = { p, idx, rect -> viewModel.moveResizeAnnotation(p, idx, rect) },
                         onCropSelectionChanged = { p, rect -> viewModel.setCropSelection(p, rect) },
                         onToggleChrome = {
-                            if (!isLandscapeDesktop) chromeVisible = !chromeVisible
+                            if (settings.tapToToggleFullScreen) {
+                                chromeVisible = !chromeVisible
+                            }
                         },
                         onCanvasInteract = { sidebarFocused = false },
                         modifier = Modifier.weight(1f).fillMaxHeight().zIndex(0f)
@@ -533,7 +535,7 @@ fun PreviewReaderScreen(
                     .align(Alignment.BottomCenter)
                     .navigationBarsPadding()
                     .padding(
-                        start = if (isLandscapeDesktop && state.sidebarVisible) 196.dp else 0.dp,
+                        start = if (isLandscapeDesktop && state.sidebarVisible && showChrome) 196.dp else 0.dp,
                         bottom = 22.dp
                     )
             ) {
@@ -601,7 +603,7 @@ fun PreviewReaderScreen(
                     .align(Alignment.BottomCenter)
                     .navigationBarsPadding()
                     .padding(
-                        start = if (isLandscapeDesktop && state.sidebarVisible) 196.dp else 0.dp,
+                        start = if (isLandscapeDesktop && state.sidebarVisible && showChrome) 196.dp else 0.dp,
                         bottom = 22.dp
                     )
             ) {
@@ -713,7 +715,7 @@ fun PreviewReaderScreen(
                     .align(Alignment.BottomCenter)
                     .navigationBarsPadding()
                     .padding(
-                        start = if (isLandscapeDesktop && state.sidebarVisible) 196.dp else 0.dp,
+                        start = if (isLandscapeDesktop && state.sidebarVisible && showChrome) 196.dp else 0.dp,
                         bottom = 22.dp
                     )
             ) {
@@ -765,7 +767,7 @@ fun PreviewReaderScreen(
                     .align(Alignment.BottomCenter)
                     .navigationBarsPadding()
                     .padding(
-                        start = if (isLandscapeDesktop && state.sidebarVisible) 196.dp else 0.dp,
+                        start = if (isLandscapeDesktop && state.sidebarVisible && showChrome) 196.dp else 0.dp,
                         bottom = when {
                             hasBottomCallout -> 76.dp
                             !isLandscapeDesktop && showChrome -> 68.dp

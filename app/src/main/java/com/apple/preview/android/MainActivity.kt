@@ -143,6 +143,7 @@ class MainActivity : ComponentActivity() {
                                 libraryViewModel.setSort(com.apple.preview.android.home.LibrarySort.RECENT)
                             }
                         },
+                        onToggleTapFullScreen = { settingsStore.setTapToToggleFullScreen(it) },
                         onSelectSection = { libraryViewModel.selectSection(it) },
                         onOpenBook = { book ->
                             activeBookId = book.id

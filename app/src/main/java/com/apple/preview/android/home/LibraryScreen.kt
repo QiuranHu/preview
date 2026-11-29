@@ -131,6 +131,7 @@ fun LibraryScreen(
     onToggleHomeSidebarDefault: (Boolean) -> Unit = {},
     onSelectStartupHomeTab: (StartupHomeTab) -> Unit = {},
     onToggleCustomSort: (Boolean) -> Unit = {},
+    onToggleTapFullScreen: (Boolean) -> Unit = {},
     onSelectSection: (LibrarySection) -> Unit,
     onOpenBook: (BookEntity) -> Unit,
     onImportPdfClick: () -> Unit,
@@ -1503,6 +1504,7 @@ fun LibraryScreen(
                 onToggleHomeSidebarDefault = onToggleHomeSidebarDefault,
                 onSelectStartupHomeTab = onSelectStartupHomeTab,
                 onToggleCustomSort = onToggleCustomSort,
+                onToggleTapFullScreen = onToggleTapFullScreen,
                 onBack = { showSettingsPage = false }
             )
         }

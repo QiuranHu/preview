@@ -115,7 +115,8 @@ data class PreviewSettings(
     val showReadingProgressBar: Boolean = false,
     val homeSidebarDefaultOpen: Boolean = true,
     val startupHomeTab: StartupHomeTab = StartupHomeTab.RECENTS,
-    val enableCustomSort: Boolean = true
+    val enableCustomSort: Boolean = true,
+    val tapToToggleFullScreen: Boolean = false
 ) {
     fun resolveThumbnailHighlight(sidebarFocused: Boolean, darkTheme: Boolean): Pair<Color, Color> {
         val useUnfocusedGray = sidebarHighlightMode == SidebarHighlightMode.FOCUS_AWARE && !sidebarFocused
@@ -162,6 +163,7 @@ class PreviewSettingsStore(context: Context) {
             StartupHomeTab.valueOf(prefs.getString("startup_home_tab", StartupHomeTab.RECENTS.name)!!)
         }.getOrDefault(StartupHomeTab.RECENTS)
         val customSortEnabled = prefs.getBoolean("enable_custom_sort", true)
+        val tapFullScreen = prefs.getBoolean("tap_to_toggle_full_screen", false)
         return PreviewSettings(
             language = lang,
             darkThemeOverride = darkOverride,
@@ -171,8 +173,14 @@ class PreviewSettingsStore(context: Context) {
             showReadingProgressBar = showProgress,
             homeSidebarDefaultOpen = homeSidebarOpen,
             startupHomeTab = startupTab,
-            enableCustomSort = customSortEnabled
+            enableCustomSort = customSortEnabled,
+            tapToToggleFullScreen = tapFullScreen
         )
+    }
+
+    fun setTapToToggleFullScreen(enabled: Boolean) {
+        prefs.edit().putBoolean("tap_to_toggle_full_screen", enabled).apply()
+        _settings.update { it.copy(tapToToggleFullScreen = enabled) }
     }
 
     fun setEnableCustomSort(enabled: Boolean) {
@@ -548,6 +556,7 @@ fun PreviewSettingsPage(
     onToggleHomeSidebarDefault: (Boolean) -> Unit = {},
     onSelectStartupHomeTab: (StartupHomeTab) -> Unit = {},
     onToggleCustomSort: (Boolean) -> Unit = {},
+    onToggleTapFullScreen: (Boolean) -> Unit = {},
     onBack: () -> Unit
 ) {
     BackHandler(onBack = onBack)
@@ -863,6 +872,22 @@ fun PreviewSettingsPage(
                         AppleSwitch(
                             checked = settings.enableCustomSort,
                             onCheckedChange = onToggleCustomSort,
+                            darkTheme = darkTheme
+                        )
+                    }
+
+                    SettingsInsetDivider(dividerColor)
+
+                    SettingsPreferenceRow(
+                        title = if (s.isEn) "Tap to Enter Full Screen" else "轻点画面进入全屏",
+                        subtitle = if (s.isEn) "Tap the document canvas while reading to hide or show toolbars" else "阅读时轻点 PDF 画面自动隐藏或显示工具栏",
+                        isWide = isWide,
+                        primaryText = primaryText,
+                        secondaryText = secondaryText
+                    ) {
+                        AppleSwitch(
+                            checked = settings.tapToToggleFullScreen,
+                            onCheckedChange = onToggleTapFullScreen,
                             darkTheme = darkTheme
                         )
                     }
