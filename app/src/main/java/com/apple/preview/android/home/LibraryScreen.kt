@@ -1335,8 +1335,27 @@ fun LibraryScreen(
                 }
             }
 
-            // Portrait iPadOS 26 Floating Liquid Glass Bottom Tab Capsule (hidden on Settings page)
+            // Authentic iOS 26 / iPadOS 26 Floating Liquid Glass Bottom Tab Bar (hidden on Settings page)
             if (!isLandscapeSplit && !showSettingsPage) {
+                val navItems = remember(s.isEn) {
+                    listOf(
+                        Triple(LibrarySection.RECENTS, s.recents, SfSymbols.Clock),
+                        Triple(LibrarySection.ALL_DOCS, s.folders, SfSymbols.Folder),
+                        Triple(LibrarySection.ON_DEVICE, s.onDevice, SfSymbols.DeviceIpad)
+                    )
+                }
+                val selectedIdx = navItems.indexOfFirst { it.first == state.section }.coerceAtLeast(0)
+                val tabHaptic = LocalHapticFeedback.current
+                val activeBlue = if (darkTheme) Color(0xFF0A84FF) else PreviewColors.AppleBlue
+                val inactiveTint = if (darkTheme) Color(0xFFD1D1D6) else Color(0xFF2C2C2E)
+                val tabWidth = 94.dp
+                val pillInnerPadding = 4.dp
+                val indicatorOffset by animateDpAsState(
+                    targetValue = tabWidth * selectedIdx,
+                    animationSpec = PreviewMotion.appleSpring(),
+                    label = "portraitTabIndicatorOffset"
+                )
+
                 Box(
                     modifier = Modifier
                         .align(Alignment.BottomCenter)
@@ -1345,55 +1364,72 @@ fun LibraryScreen(
                 ) {
                     LiquidGlassPill(
                         darkTheme = darkTheme,
-                        height = 52.dp,
-                        horizontalPadding = 5.dp
+                        height = 60.dp,
+                        horizontalPadding = pillInnerPadding
                     ) {
-                        val navItems = listOf(
-                            Triple(LibrarySection.RECENTS, s.recents, SfSymbols.Clock),
-                            Triple(LibrarySection.ALL_DOCS, s.folders, SfSymbols.Folder),
-                            Triple(LibrarySection.ON_DEVICE, s.onDevice, SfSymbols.DeviceIpad)
-                        )
-                        navItems.forEach { (sec, title, iconRes) ->
-                            val selected = state.section == sec
-                            Row(
+                        Box(
+                            modifier = Modifier
+                                .width(tabWidth * navItems.size)
+                                .height(52.dp)
+                        ) {
+                            // Crisp, high-contrast iOS 26 inner sliding glass selection capsule
+                            Box(
                                 modifier = Modifier
-                                    .height(42.dp)
-                                    .then(
-                                        if (selected) {
-                                            Modifier
-                                                .shadow(
-                                                    elevation = if (darkTheme) 0.dp else 4.dp,
-                                                    shape = CircleShape,
-                                                    ambientColor = Color(0x14000000),
-                                                    spotColor = Color(0x1C000000)
-                                                )
-                                                .clip(CircleShape)
-                                                .background(if (darkTheme) Color(0x34FFFFFF) else Color.White)
-                                        } else {
-                                            Modifier.clip(CircleShape)
-                                        }
+                                    .offset(x = indicatorOffset)
+                                    .width(tabWidth)
+                                    .fillMaxHeight()
+                                    .clip(CircleShape)
+                                    .background(
+                                        if (darkTheme) Color(0x2EFFFFFF) else Color(0x16000000)
                                     )
-                                    .clickable(
-                                        interactionSource = remember { MutableInteractionSource() },
-                                        indication = null
-                                    ) { onSelectSection(sec) }
-                                    .padding(horizontal = 16.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    .border(
+                                        width = 0.6.dp,
+                                        color = if (darkTheme) Color(0x2EFFFFFF) else Color(0x88FFFFFF),
+                                        shape = CircleShape
+                                    )
+                            )
+                            Row(
+                                modifier = Modifier.fillMaxSize(),
+                                verticalAlignment = Alignment.CenterVertically
                             ) {
-                                val activeBlue = if (darkTheme) Color(0xFF0A84FF) else PreviewColors.AppleBlue
-                                AppleIcon(
-                                    drawableRes = iconRes,
-                                    contentDescription = title,
-                                    tint = if (selected) activeBlue else secondaryText,
-                                    modifier = Modifier.size(21.dp)
-                                )
-                                AppleText(
-                                    text = title,
-                                    color = if (selected) activeBlue else primaryText,
-                                    fontSize = 13.sp,
-                                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium
-                                )
+                                navItems.forEach { (sec, title, iconRes) ->
+                                    val selected = state.section == sec
+                                    val itemTint by animateColorAsState(
+                                        targetValue = if (selected) activeBlue else inactiveTint,
+                                        animationSpec = tween(durationMillis = 120),
+                                        label = "portraitTabTint"
+                                    )
+                                    Column(
+                                        modifier = Modifier
+                                            .width(tabWidth)
+                                            .fillMaxHeight()
+                                            .clip(CircleShape)
+                                            .clickable(
+                                                interactionSource = remember { MutableInteractionSource() },
+                                                indication = null
+                                            ) {
+                                                tabHaptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                onSelectSection(sec)
+                                            },
+                                        horizontalAlignment = Alignment.CenterHorizontally,
+                                        verticalArrangement = Arrangement.Center
+                                    ) {
+                                        AppleIcon(
+                                            drawableRes = iconRes,
+                                            contentDescription = title,
+                                            tint = itemTint,
+                                            modifier = Modifier.size(28.dp)
+                                        )
+                                        AppleText(
+                                            text = title,
+                                            color = itemTint,
+                                            fontSize = 10.5.sp,
+                                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                                            maxLines = 1,
+                                            lineHeight = 12.sp
+                                        )
+                                    }
+                                }
                             }
                         }
                     }
