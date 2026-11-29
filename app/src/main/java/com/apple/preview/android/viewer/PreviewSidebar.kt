@@ -94,29 +94,38 @@ fun PreviewSidebar(
     val innerContent: @Composable () -> Unit = {
         Column(modifier = Modifier.fillMaxSize().padding(top = topContentPadding)) {
             // Authentic iPadOS 26 Preview portrait floating sidebar header:
-            // full-scale 24dp optical SF Symbols + smooth spring sliding glass pill
+            // matched-weight Apple SF Symbols (filled when active) + Liquid Glass specular lens pill
             if (floatingOverlay && state.searchQuery.isBlank()) {
                 val tabs = remember {
                     listOf(
-                        SidebarTab.THUMBNAILS to SfSymbols.GridSquares,
-                        SidebarTab.TOC to SfSymbols.ListBullet,
-                        SidebarTab.NOTES to SfSymbols.StickyNote,
-                        SidebarTab.BOOKMARKS to SfSymbols.BookmarkOutline
+                        Triple(SidebarTab.THUMBNAILS, SfSymbols.SegGrid, SfSymbols.SegGridFill),
+                        Triple(SidebarTab.TOC, SfSymbols.SegToc, SfSymbols.SegToc),
+                        Triple(SidebarTab.NOTES, SfSymbols.SegNotes, SfSymbols.SegNotesFill),
+                        Triple(SidebarTab.BOOKMARKS, SfSymbols.SegBookmark, SfSymbols.SegBookmarkFill)
                     )
                 }
                 val selectedIdx = tabs.indexOfFirst { it.first == state.sidebarTab }.coerceAtLeast(0)
+                val trackBg = if (effectiveDark) Color(0x20FFFFFF) else Color(0x0B000000)
+                val trackBorder = if (effectiveDark) Color(0x24FFFFFF) else Color(0x10000000)
+                val lensFill = if (effectiveDark) {
+                    androidx.compose.ui.graphics.Brush.verticalGradient(listOf(Color(0x4AFFFFFF), Color(0x28FFFFFF)))
+                } else {
+                    androidx.compose.ui.graphics.Brush.verticalGradient(listOf(Color(0xFAFFFFFF), Color(0xDCF2F2F7)))
+                }
+                val lensRim = if (effectiveDark) {
+                    androidx.compose.ui.graphics.Brush.verticalGradient(listOf(Color(0x66FFFFFF), Color(0x18FFFFFF)))
+                } else {
+                    androidx.compose.ui.graphics.Brush.verticalGradient(listOf(Color(0xFFFFFFFF), Color(0x1C000000)))
+                }
+
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(horizontal = 10.dp, vertical = 9.dp)
                         .height(38.dp)
                         .clip(CircleShape)
-                        .background(if (effectiveDark) Color(0x28FFFFFF) else Color(0x11000000))
-                        .border(
-                            0.6.dp,
-                            if (effectiveDark) Color(0x2EFFFFFF) else Color(0x14000000),
-                            CircleShape
-                        )
+                        .background(trackBg)
+                        .border(0.6.dp, trackBorder, CircleShape)
                         .padding(3.dp)
                 ) {
                     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
@@ -132,30 +141,26 @@ fun PreviewSidebar(
                                 .width(segWidth)
                                 .fillMaxHeight()
                                 .shadow(
-                                    elevation = 3.dp,
+                                    elevation = if (effectiveDark) 2.dp else 4.dp,
                                     shape = CircleShape,
-                                    ambientColor = Color(0x16000000),
-                                    spotColor = Color(0x1F000000)
+                                    ambientColor = Color(0x14000000),
+                                    spotColor = Color(0x1E000000)
                                 )
                                 .clip(CircleShape)
-                                .background(if (effectiveDark) Color(0x46FFFFFF) else Color(0xFAFFFFFF))
-                                .border(
-                                    0.5.dp,
-                                    if (effectiveDark) Color(0x36FFFFFF) else Color(0x14000000),
-                                    CircleShape
-                                )
+                                .background(lensFill)
+                                .border(0.75.dp, lensRim, CircleShape)
                         )
                         Row(
                             modifier = Modifier.fillMaxSize(),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            tabs.forEach { (tab, icon) ->
+                            tabs.forEach { (tab, outlineIcon, filledIcon) ->
                                 val active = state.sidebarTab == tab
                                 val iconTint by animateColorAsState(
                                     targetValue = if (active) {
                                         if (effectiveDark) Color.White else Color(0xFF1D1D1F)
                                     } else {
-                                        if (effectiveDark) Color(0xFFAEAEB2) else Color(0xFF636366)
+                                        if (effectiveDark) Color(0xFF9A9AA0) else Color(0xFF6E6E73)
                                     },
                                     label = "sidebarTabIconTint"
                                 )
@@ -171,10 +176,10 @@ fun PreviewSidebar(
                                     contentAlignment = Alignment.Center
                                 ) {
                                     AppleIcon(
-                                        drawableRes = icon,
+                                        drawableRes = if (active) filledIcon else outlineIcon,
                                         contentDescription = tab.name,
                                         tint = iconTint,
-                                        modifier = Modifier.size(24.dp)
+                                        modifier = Modifier.size(19.dp)
                                     )
                                 }
                             }

@@ -33,6 +33,18 @@ object SfSymbols {
     val Clock = R.drawable.sf_clock
     val Folder = R.drawable.sf_folder
     val DeviceIpad = R.drawable.sf_ipad
+    // iOS 26 Floating Liquid Glass Bottom Tab Bar (tight-cropped .fill symbols)
+    val TabClock = R.drawable.sf_tab_clock
+    val TabFolder = R.drawable.sf_tab_folder
+    val TabIpad = R.drawable.sf_tab_ipad
+    // Reader Floating Sidebar Liquid Glass Segmented Switcher (matched optical weight)
+    val SegGrid = R.drawable.sf_seg_grid
+    val SegGridFill = R.drawable.sf_seg_grid_fill
+    val SegToc = R.drawable.sf_seg_toc
+    val SegNotes = R.drawable.sf_seg_notes
+    val SegNotesFill = R.drawable.sf_seg_notes_fill
+    val SegBookmark = R.drawable.sf_seg_bookmark
+    val SegBookmarkFill = R.drawable.sf_seg_bookmark_fill
     val DownloadsCircle = R.drawable.sf_arrow_down_circle
     val DocBadgePlus = R.drawable.sf_doc_badge_plus
     val EllipsisCircle = R.drawable.sf_ellipsis_circle

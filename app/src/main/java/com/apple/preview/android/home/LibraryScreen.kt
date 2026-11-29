@@ -1339,22 +1339,33 @@ fun LibraryScreen(
             if (!isLandscapeSplit && !showSettingsPage) {
                 val navItems = remember(s.isEn) {
                     listOf(
-                        Triple(LibrarySection.RECENTS, s.recents, SfSymbols.Clock),
-                        Triple(LibrarySection.ALL_DOCS, s.folders, SfSymbols.Folder),
-                        Triple(LibrarySection.ON_DEVICE, s.onDevice, SfSymbols.DeviceIpad)
+                        Triple(LibrarySection.RECENTS, s.recents, SfSymbols.TabClock),
+                        Triple(LibrarySection.ALL_DOCS, s.folders, SfSymbols.TabFolder),
+                        Triple(LibrarySection.ON_DEVICE, s.onDevice, SfSymbols.TabIpad)
                     )
                 }
                 val selectedIdx = navItems.indexOfFirst { it.first == state.section }.coerceAtLeast(0)
                 val tabHaptic = LocalHapticFeedback.current
-                val activeBlue = if (darkTheme) Color(0xFF0A84FF) else PreviewColors.AppleBlue
-                val inactiveTint = if (darkTheme) Color(0xFFD1D1D6) else Color(0xFF2C2C2E)
-                val tabWidth = 94.dp
+                // Refined Apple 26 monochrome charcoal/white active state — zero harsh neon blue!
+                val activeTint = if (darkTheme) Color(0xFFFFFFFF) else Color(0xFF1D1D1F)
+                val inactiveTint = if (darkTheme) Color(0xFF9A9AA0) else Color(0xFF6E6E73)
+                val tabWidth = 92.dp
                 val pillInnerPadding = 4.dp
                 val indicatorOffset by animateDpAsState(
                     targetValue = tabWidth * selectedIdx,
                     animationSpec = PreviewMotion.appleSpring(),
                     label = "portraitTabIndicatorOffset"
                 )
+                val lensFillBrush = if (darkTheme) {
+                    Brush.verticalGradient(listOf(Color(0x34FFFFFF), Color(0x1EFFFFFF)))
+                } else {
+                    Brush.verticalGradient(listOf(Color(0x0E000000), Color(0x18000000)))
+                }
+                val lensRimBrush = if (darkTheme) {
+                    Brush.verticalGradient(listOf(Color(0x52FFFFFF), Color(0x16FFFFFF)))
+                } else {
+                    Brush.verticalGradient(listOf(Color(0xF5FFFFFF), Color(0x14000000)))
+                }
 
                 Box(
                     modifier = Modifier
@@ -1364,27 +1375,25 @@ fun LibraryScreen(
                 ) {
                     LiquidGlassPill(
                         darkTheme = darkTheme,
-                        height = 60.dp,
+                        height = 62.dp,
                         horizontalPadding = pillInnerPadding
                     ) {
                         Box(
                             modifier = Modifier
                                 .width(tabWidth * navItems.size)
-                                .height(52.dp)
+                                .height(54.dp)
                         ) {
-                            // Crisp, high-contrast iOS 26 inner sliding glass selection capsule
+                            // Nested iOS 26 Liquid Glass lens capsule with top specular rim
                             Box(
                                 modifier = Modifier
                                     .offset(x = indicatorOffset)
                                     .width(tabWidth)
                                     .fillMaxHeight()
                                     .clip(CircleShape)
-                                    .background(
-                                        if (darkTheme) Color(0x2EFFFFFF) else Color(0x16000000)
-                                    )
+                                    .background(lensFillBrush)
                                     .border(
-                                        width = 0.6.dp,
-                                        color = if (darkTheme) Color(0x2EFFFFFF) else Color(0x88FFFFFF),
+                                        width = 0.75.dp,
+                                        brush = lensRimBrush,
                                         shape = CircleShape
                                     )
                             )
@@ -1395,7 +1404,7 @@ fun LibraryScreen(
                                 navItems.forEach { (sec, title, iconRes) ->
                                     val selected = state.section == sec
                                     val itemTint by animateColorAsState(
-                                        targetValue = if (selected) activeBlue else inactiveTint,
+                                        targetValue = if (selected) activeTint else inactiveTint,
                                         animationSpec = tween(durationMillis = 120),
                                         label = "portraitTabTint"
                                     )
@@ -1418,13 +1427,15 @@ fun LibraryScreen(
                                             drawableRes = iconRes,
                                             contentDescription = title,
                                             tint = itemTint,
-                                            modifier = Modifier.size(28.dp)
+                                            modifier = Modifier.size(23.dp)
                                         )
+                                        Spacer(Modifier.height(3.dp))
                                         AppleText(
                                             text = title,
                                             color = itemTint,
-                                            fontSize = 10.5.sp,
+                                            fontSize = 11.sp,
                                             fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                                            letterSpacing = (-0.1).sp,
                                             maxLines = 1,
                                             lineHeight = 12.sp
                                         )
