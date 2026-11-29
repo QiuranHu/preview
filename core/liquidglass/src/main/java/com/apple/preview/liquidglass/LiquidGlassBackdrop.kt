@@ -142,15 +142,15 @@ data class LiquidGlassStyle(
 
         fun previewLightPanel(cornerRadius: Dp = 18.dp) = LiquidGlassStyle(
             cornerRadius = cornerRadius,
-            blurRadius = 24.dp,
+            blurRadius = 28.dp,
             bezelWidth = 11.dp,
-            refractionStrength = 16f,
-            chromaticAberration = 1.4f,
-            tintColor = Color(0xBAFAFAFC),
+            refractionStrength = 14f,
+            chromaticAberration = 1.2f,
+            tintColor = Color(0xDCFAFAFC),
             rimLightColor = Color(0xFFFFFFFF),
-            rimBorderColor = Color(0x24000000),
+            rimBorderColor = Color(0x22000000),
             specularIntensity = 0.80f,
-            vibrancyBoost = 0.16f,
+            vibrancyBoost = 0.14f,
             shadowElevation = 14.dp,
             isDark = false
         )

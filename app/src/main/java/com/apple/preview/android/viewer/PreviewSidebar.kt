@@ -82,6 +82,7 @@ fun PreviewSidebar(
     onMovePage: (Int, Int) -> Unit,
     onSelectTab: (SidebarTab) -> Unit = {},
     onDeleteAnnotation: (Int, Int) -> Unit = { _, _ -> },
+    onToggleBookmark: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val effectiveDark = darkTheme || state.darkInvertPages
@@ -223,13 +224,16 @@ fun PreviewSidebar(
                         darkTheme = effectiveDark,
                         primaryText = primaryText,
                         secondaryText = secondaryText,
+                        onSelectPage = onSelectPage,
                         onDeleteAnnotation = onDeleteAnnotation
                     )
                     SidebarTab.BOOKMARKS -> BookmarksSidebarList(
                         state = state,
+                        darkTheme = effectiveDark,
                         primaryText = primaryText,
                         secondaryText = secondaryText,
-                        onSelectPage = onSelectPage
+                        onSelectPage = onSelectPage,
+                        onToggleBookmark = onToggleBookmark
                     )
                 }
             }
@@ -237,16 +241,21 @@ fun PreviewSidebar(
     }
 
     if (floatingOverlay) {
-        val portraitSidebarWidth = if (state.searchQuery.isBlank() && state.sidebarTab == SidebarTab.THUMBNAILS) {
-            202.dp
-        } else {
-            262.dp
-        }
+        val targetPortraitWidth = if (state.searchQuery.isNotBlank()) 264.dp else 222.dp
+        val portraitSidebarWidth by animateDpAsState(
+            targetValue = targetPortraitWidth,
+            animationSpec = PreviewMotion.appleSpring(),
+            label = "portraitSidebarWidth"
+        )
         LiquidGlassPanel(
             modifier = modifier
                 .width(portraitSidebarWidth)
                 .fillMaxHeight()
-                .padding(start = 12.dp),
+                .padding(start = 12.dp)
+                .clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null
+                ) { /* consume touches inside sidebar so empty areas never pass through to PDF canvas */ },
             darkTheme = effectiveDark,
             cornerRadius = 26.dp
         ) {
@@ -258,6 +267,10 @@ fun PreviewSidebar(
                 .width(dockedWidth)
                 .fillMaxHeight()
                 .background(sidebarBg)
+                .clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null
+                ) { /* consume touches inside docked sidebar */ }
         ) {
             Box(modifier = Modifier.weight(1f).fillMaxHeight()) {
                 innerContent()
@@ -507,6 +520,46 @@ private fun ThumbnailSidebarList(
 }
 
 @Composable
+private fun SidebarEmptyState(
+    iconRes: Int,
+    title: String,
+    subtitle: String? = null,
+    secondaryText: Color
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(horizontal = 20.dp, vertical = 24.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center
+    ) {
+        AppleIcon(
+            drawableRes = iconRes,
+            contentDescription = title,
+            tint = secondaryText.copy(alpha = 0.55f),
+            modifier = Modifier.size(34.dp)
+        )
+        Spacer(Modifier.height(10.dp))
+        AppleText(
+            text = title,
+            color = secondaryText,
+            fontSize = 13.sp,
+            fontWeight = FontWeight.Medium,
+            textAlign = androidx.compose.ui.text.style.TextAlign.Center
+        )
+        if (!subtitle.isNullOrBlank()) {
+            Spacer(Modifier.height(4.dp))
+            AppleText(
+                text = subtitle,
+                color = secondaryText.copy(alpha = 0.72f),
+                fontSize = 11.5.sp,
+                textAlign = androidx.compose.ui.text.style.TextAlign.Center
+            )
+        }
+    }
+}
+
+@Composable
 private fun OutlineSidebarList(
     state: ReaderUiState,
     primaryText: Color,
@@ -516,9 +569,12 @@ private fun OutlineSidebarList(
 ) {
     val s = appStrings()
     if (state.outline.isEmpty()) {
-        Box(modifier = Modifier.fillMaxSize().padding(16.dp), contentAlignment = Alignment.Center) {
-            AppleText(s.noOutline, color = secondaryText, fontSize = 12.sp)
-        }
+        SidebarEmptyState(
+            iconRes = SfSymbols.ListBullet,
+            title = s.noOutline,
+            subtitle = if (s.isEn) "This PDF contains no table of contents" else "该 PDF 未包含章节目录",
+            secondaryText = secondaryText
+        )
         return
     }
     val activeOutlineIdx = remember(state.outline, state.currentPage) {
@@ -578,13 +634,17 @@ private fun NotesSidebarList(
     darkTheme: Boolean,
     primaryText: Color,
     secondaryText: Color,
+    onSelectPage: (Int) -> Unit,
     onDeleteAnnotation: (Int, Int) -> Unit
 ) {
     val s = appStrings()
     if (state.pageAnnotations.isEmpty()) {
-        Box(modifier = Modifier.fillMaxSize().padding(16.dp), contentAlignment = Alignment.Center) {
-            AppleText(s.noPageNotes, color = secondaryText, fontSize = 12.sp)
-        }
+        SidebarEmptyState(
+            iconRes = SfSymbols.StickyNote,
+            title = s.noPageNotes,
+            subtitle = if (s.isEn) "Highlights and notes on this page appear here" else "本页的高亮与批注会显示在这里",
+            secondaryText = secondaryText
+        )
         return
     }
     LazyColumn(
@@ -609,6 +669,7 @@ private fun NotesSidebarList(
                     .clip(cardShape)
                     .background(if (darkTheme) Color(0x1AFFFFFF) else Color(0x0C000000))
                     .border(0.6.dp, if (darkTheme) Color(0x26FFFFFF) else Color(0x14000000), cardShape)
+                    .clickable { onSelectPage(annot.pageIndex) }
                     .padding(9.dp)
             ) {
                 Row(
@@ -662,35 +723,106 @@ private fun NotesSidebarList(
 @Composable
 private fun BookmarksSidebarList(
     state: ReaderUiState,
+    darkTheme: Boolean,
     primaryText: Color,
     secondaryText: Color,
-    onSelectPage: (Int) -> Unit
+    onSelectPage: (Int) -> Unit,
+    onToggleBookmark: () -> Unit
 ) {
     val s = appStrings()
-    if (state.bookmarks.isEmpty()) {
-        Box(modifier = Modifier.fillMaxSize().padding(16.dp), contentAlignment = Alignment.Center) {
-            AppleText(s.noBookmarks, color = secondaryText, fontSize = 12.sp)
+    val isCurrentBookmarked = state.bookmarks.any { it.pageIndex == state.currentPage }
+    Column(modifier = Modifier.fillMaxSize()) {
+        Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
+            if (state.bookmarks.isEmpty()) {
+                SidebarEmptyState(
+                    iconRes = SfSymbols.BookmarkOutline,
+                    title = if (s.isEn) "No Bookmarks" else "暂无书签",
+                    subtitle = if (s.isEn) "Tap below to bookmark page ${state.currentPage + 1}" else "点下方按钮收藏当前页",
+                    secondaryText = secondaryText
+                )
+            } else {
+                LazyColumn(
+                    modifier = Modifier.fillMaxSize(),
+                    contentPadding = PaddingValues(10.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    itemsIndexed(state.bookmarks) { _, bm ->
+                        val active = bm.pageIndex == state.currentPage
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(9.dp))
+                                .background(
+                                    if (active) PreviewColors.AppleBlue.copy(alpha = 0.14f)
+                                    else Color.Transparent
+                                )
+                                .clickable { onSelectPage(bm.pageIndex) }
+                                .padding(horizontal = 10.dp, vertical = 9.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            AppleIcon(
+                                drawableRes = SfSymbols.BookmarkFilled,
+                                contentDescription = null,
+                                tint = PreviewColors.AppleBlue,
+                                modifier = Modifier.size(20.dp)
+                            )
+                            Spacer(Modifier.width(8.dp))
+                            AppleText(
+                                text = s.pageNumberLabel(bm.pageIndex + 1),
+                                color = if (active) PreviewColors.AppleBlue else primaryText,
+                                fontSize = 13.sp,
+                                fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium,
+                                modifier = Modifier.weight(1f)
+                            )
+                            AppleText(
+                                text = "${bm.pageIndex + 1}",
+                                color = if (active) PreviewColors.AppleBlue else secondaryText,
+                                fontSize = 11.5.sp,
+                                fontFeatureSettings = "tnum"
+                            )
+                        }
+                    }
+                }
+            }
         }
-        return
-    }
-    LazyColumn(
-        modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(10.dp),
-        verticalArrangement = Arrangement.spacedBy(6.dp)
-    ) {
-        itemsIndexed(state.bookmarks) { _, bm ->
+        // Quick toggle current page bookmark pill at bottom
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 10.dp)
+        ) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(8.dp))
-                    .clickable { onSelectPage(bm.pageIndex) }
-                    .padding(8.dp),
+                    .clip(CircleShape)
+                    .background(
+                        if (isCurrentBookmarked) PreviewColors.AppleBlue.copy(alpha = if (darkTheme) 0.24f else 0.13f)
+                        else if (darkTheme) Color(0x22FFFFFF) else Color(0x0E000000)
+                    )
+                    .clickable(onClick = onToggleBookmark)
+                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                horizontalArrangement = Arrangement.Center,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                AppleIcon(SfSymbols.BookmarkFilled, null, tint = PreviewColors.AppleBlue, modifier = Modifier.size(16.dp))
-                Spacer(Modifier.width(8.dp))
-                AppleText(s.pageNumberLabel(bm.pageIndex + 1), color = primaryText, fontSize = 13.sp, modifier = Modifier.weight(1f))
-                AppleText("${bm.pageIndex + 1}", color = secondaryText, fontSize = 11.sp)
+                AppleIcon(
+                    drawableRes = if (isCurrentBookmarked) SfSymbols.BookmarkFilled else SfSymbols.BookmarkOutline,
+                    contentDescription = null,
+                    tint = if (isCurrentBookmarked) PreviewColors.AppleBlue else primaryText,
+                    modifier = Modifier.size(20.dp)
+                )
+                Spacer(Modifier.width(6.dp))
+                AppleText(
+                    text = if (isCurrentBookmarked) {
+                        if (s.isEn) "Remove Page ${state.currentPage + 1}" else "移除第 ${state.currentPage + 1} 页书签"
+                    } else {
+                        if (s.isEn) "Bookmark Page ${state.currentPage + 1}" else "收藏第 ${state.currentPage + 1} 页"
+                    },
+                    color = if (isCurrentBookmarked) PreviewColors.AppleBlue else primaryText,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Medium,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
             }
         }
     }

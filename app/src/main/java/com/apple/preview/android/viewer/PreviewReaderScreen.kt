@@ -230,6 +230,7 @@ fun PreviewReaderScreen(
                             onDeletePage = { viewModel.deletePage(it) },
                             onMovePage = { from, to -> viewModel.movePage(from, to) },
                             onDeleteAnnotation = { p, idx -> viewModel.deleteAnnotation(p, idx) },
+                            onToggleBookmark = { viewModel.toggleCurrentPageBookmark() },
                             modifier = Modifier.zIndex(2f)
                         )
                     }
@@ -485,7 +486,8 @@ fun PreviewReaderScreen(
                         onDeletePage = { viewModel.deletePage(it) },
                         onMovePage = { from, to -> viewModel.movePage(from, to) },
                         onSelectTab = { viewModel.selectSidebarTab(it) },
-                        onDeleteAnnotation = { p, idx -> viewModel.deleteAnnotation(p, idx) }
+                        onDeleteAnnotation = { p, idx -> viewModel.deleteAnnotation(p, idx) },
+                        onToggleBookmark = { viewModel.toggleCurrentPageBookmark() }
                     )
                 }
             }
