@@ -8,6 +8,7 @@ import android.print.PrintManager
 import com.apple.preview.pdfengine.PdfAnnotationType
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
@@ -70,9 +71,12 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.apple.preview.android.settings.AppLanguage
 import com.apple.preview.android.settings.PreviewSettings
 import com.apple.preview.android.settings.SidebarHighlightColor
 import com.apple.preview.android.settings.SidebarHighlightMode
+import com.apple.preview.android.settings.ToastFeedbackLevel
+import com.apple.preview.android.settings.appStrings
 import com.apple.preview.liquidglass.LiquidGlassHost
 import com.apple.preview.liquidglass.LiquidGlassPill
 import com.apple.preview.liquidglass.LiquidGlassPillDivider
@@ -89,10 +93,13 @@ fun PreviewReaderScreen(
     settings: PreviewSettings = PreviewSettings(),
     darkTheme: Boolean,
     onToggleTheme: () -> Unit,
+    onSelectLanguage: (AppLanguage) -> Unit = {},
     onSelectHighlightMode: (SidebarHighlightMode) -> Unit = {},
     onSelectHighlightColor: (SidebarHighlightColor) -> Unit = {},
+    onSelectToastLevel: (ToastFeedbackLevel) -> Unit = {},
     onExitToLibrary: () -> Unit
 ) {
+    val s = appStrings()
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val listState = rememberLazyListState()
@@ -114,11 +121,20 @@ fun PreviewReaderScreen(
 
     val topBarHeightDp = when {
         !showChrome -> 0.dp
-        !isLandscapeDesktop && (portraitSearchOpen || state.searchQuery.isNotEmpty()) && state.markupBarVisible -> 154.dp
+        !isLandscapeDesktop && (portraitSearchOpen || state.searchQuery.isNotEmpty()) && state.markupBarVisible -> 152.dp
         !isLandscapeDesktop && (portraitSearchOpen || state.searchQuery.isNotEmpty()) -> 110.dp
-        state.markupBarVisible -> 108.dp
+        state.markupBarVisible -> 105.dp
         else -> 62.dp
     }
+    val viewportTopPadding by animateDpAsState(
+        targetValue = when {
+            !showChrome -> 24.dp
+            isLandscapeDesktop -> topBarHeightDp + 10.dp
+            else -> topBarHeightDp + 16.dp
+        },
+        animationSpec = PreviewMotion.appleSpring(),
+        label = "viewportTopPadding"
+    )
 
     fun scrollToPage(pageIndex: Int) {
         val clamped = pageIndex.coerceIn(0, (state.pageCount - 1).coerceAtLeast(0))
@@ -205,7 +221,11 @@ fun PreviewReaderScreen(
                             onSelectSearchResult = { idx ->
                                 viewModel.jumpToSearchResult(idx)?.let(::scrollToPage)
                             },
-                            onInsertBlankPage = { viewModel.insertBlankPageAfter(it) },
+                            onInsertBlankPage = { basePage ->
+                                viewModel.insertBlankPageAfter(basePage) { insertedPage ->
+                                    scrollToPage(insertedPage)
+                                }
+                            },
                             onRotatePage = { viewModel.rotatePage(it) },
                             onDeletePage = { viewModel.deletePage(it) },
                             onMovePage = { from, to -> viewModel.movePage(from, to) },
@@ -219,17 +239,14 @@ fun PreviewReaderScreen(
                         state = state,
                         session = viewModel.session,
                         darkTheme = darkTheme,
-                        topPadding = when {
-                            !showChrome -> 24.dp
-                            isLandscapeDesktop -> topBarHeightDp + 10.dp
-                            else -> topBarHeightDp + 20.dp
-                        },
+                        topPadding = viewportTopPadding,
                         listState = listState,
                         onPageChanged = { displayP, anchorP, ratio -> viewModel.onPageChanged(displayP, ratio, anchorP) },
                         onZoomChange = { viewModel.setZoom(it) },
                         onFitWidthScaleResolved = { viewModel.updateFitWidthResolvedScale(it) },
                         onJumpToPage = ::scrollToPage,
                         onSelectWordAt = { p, x, y -> viewModel.selectWordAt(p, x, y) },
+                        onUpdateSelectionHandle = { p, isStart, x, y -> viewModel.updateSelectionHandle(p, isStart, x, y) },
                         onSelectRange = { p, sx, sy, ex, ey -> viewModel.selectRange(p, sx, sy, ex, ey) },
                         onClearSelection = { viewModel.clearSelection() },
                         onApplyMarkup = { type, color -> viewModel.applySelectionMarkup(type, color) },
@@ -239,6 +256,9 @@ fun PreviewReaderScreen(
                             viewModel.setPendingPointInput(PendingPointInput(p, x, y, isBox))
                         },
                         onStampSignature = { p, x, y -> viewModel.stampSignatureAt(p, x, y) },
+                        onSelectAnnotation = { viewModel.selectAnnotation(it) },
+                        onMoveResizeAnnotation = { p, idx, rect -> viewModel.moveResizeAnnotation(p, idx, rect) },
+                        onCropSelectionChanged = { p, rect -> viewModel.setCropSelection(p, rect) },
                         onToggleChrome = {
                             if (!isLandscapeDesktop) chromeVisible = !chromeVisible
                         },
@@ -301,21 +321,13 @@ fun PreviewReaderScreen(
                                     modifier = Modifier
                                         .weight(1f)
                                         .fillMaxHeight()
-                                        .background(
-                                            Brush.verticalGradient(
-                                                colors = if (darkTheme) {
-                                                    listOf(Color(0xEE18181A), Color(0xD218181A), Color(0x9918181A))
-                                                } else {
-                                                    listOf(Color(0xF6FFFFFF), Color(0xEAFFFFFF), Color(0xCCFFFFFF))
-                                                }
-                                            )
-                                        )
+                                        .background(if (darkTheme) Color(0xEE1C1C1E) else Color(0xF7FAFAFB))
                                 ) {
                                     Box(
                                         modifier = Modifier
                                             .align(Alignment.BottomCenter)
                                             .fillMaxWidth()
-                                            .height(0.6.dp)
+                                            .height(0.5.dp)
                                             .background(if (darkTheme) PreviewColors.DividerDark else Color(0x16000000))
                                     )
                                 }
@@ -366,6 +378,9 @@ fun PreviewReaderScreen(
                             onCycleViewMode = { newMode ->
                                 val keepPage = state.currentPage
                                 viewModel.setViewMode(newMode)
+                                if (newMode == PdfViewMode.TWO_PAGE && state.zoomScale > 1.02f) {
+                                    viewModel.setZoom(1.0f)
+                                }
                                 if (newMode != PdfViewMode.SINGLE) {
                                     scope.launch {
                                         val targetItem = if (newMode == PdfViewMode.TWO_PAGE) keepPage / 2 else keepPage
@@ -373,15 +388,19 @@ fun PreviewReaderScreen(
                                     }
                                 }
                             },
-                            onToggleRectSelect = { viewModel.selectMarkupTool(MarkupTool.RECTANGLE) },
-                            onRotateLeft = { viewModel.rotatePage(state.currentPage, -1) },
-                            onToggleFormFill = { viewModel.selectMarkupTool(MarkupTool.TEXT_BOX) },
+                            onToggleRectSelect = { viewModel.selectMarkupTool(MarkupTool.RECT_SELECT) },
+                            onRotateLeft = {
+                                val targetPage = state.currentPage
+                                viewModel.rotatePage(targetPage, -1)
+                                scrollToPage(targetPage)
+                            },
+                            onToggleFormFill = { viewModel.requestCenteredTextBox() },
                             onToggleBookmark = { viewModel.toggleCurrentPageBookmark() },
                             onToggleMarkupBar = { viewModel.toggleMarkupBar() },
                             onOpenInspector = { viewModel.setShowInspector(!state.showInspector) },
                             onShare = {
                                 viewModel.createShareIntent()?.let { intent ->
-                                    context.startActivity(Intent.createChooser(intent, "分享 PDF"))
+                                    context.startActivity(Intent.createChooser(intent, if (s.isEn) "Share PDF" else "分享 PDF"))
                                 }
                             },
                             onSearchQueryChange = { viewModel.onSearchQueryChanged(it) },
@@ -411,12 +430,19 @@ fun PreviewReaderScreen(
                             state = state,
                             darkTheme = darkTheme,
                             onSelectTool = { viewModel.selectMarkupTool(it) },
+                            onDropShape = { viewModel.placeInstantShape(it) },
+                            onDropTextBox = { viewModel.requestCenteredTextBox() },
+                            onDropStickyNote = { viewModel.placeInstantStickyNote() },
                             onSelectStrokeColor = { viewModel.setStrokeColor(it) },
+                            onSelectFillColor = { viewModel.setFillColor(it) },
                             onSelectStrokeWidth = { viewModel.setStrokeWidth(it) },
+                            onSelectTextFontSize = { viewModel.setTextFontSize(it) },
+                            onToggleTextBold = { viewModel.toggleTextBold() },
                             onOpenSignaturePad = { viewModel.setShowSignaturePad(true) },
                             onSelectSignature = { viewModel.selectSignature(it) },
+                            onDeleteSignature = { viewModel.deleteSignature(it) },
                             onUndo = { viewModel.undoLastAnnotation() },
-                            onSavePdf = { viewModel.savePdfChanges() }
+                            onRedo = { viewModel.redoLastAnnotation() }
                         )
                     }
                 }
@@ -450,7 +476,11 @@ fun PreviewReaderScreen(
                             viewModel.jumpToSearchResult(idx)?.let(::scrollToPage)
                             portraitSidebarOpen = false
                         },
-                        onInsertBlankPage = { viewModel.insertBlankPageAfter(it) },
+                        onInsertBlankPage = { basePage ->
+                            viewModel.insertBlankPageAfter(basePage) { insertedPage ->
+                                scrollToPage(insertedPage)
+                            }
+                        },
                         onRotatePage = { viewModel.rotatePage(it) },
                         onDeletePage = { viewModel.deletePage(it) },
                         onMovePage = { from, to -> viewModel.movePage(from, to) },
@@ -516,13 +546,14 @@ fun PreviewReaderScreen(
                                 val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
                                 cm.setPrimaryClip(ClipData.newPlainText("Preview", sel.text))
                                 viewModel.clearSelection()
+                                viewModel.notifyCopied()
                             },
                             darkTheme = darkTheme
                         ) {
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 AppleIcon(SfSymbols.Copy, null, tint = primaryText, modifier = Modifier.size(18.5.dp))
                                 Spacer(Modifier.width(4.dp))
-                                AppleText("拷贝", color = primaryText, fontSize = 12.5.sp, fontWeight = FontWeight.Medium)
+                                AppleText(s.copy, color = primaryText, fontSize = 12.5.sp, fontWeight = FontWeight.Medium)
                             }
                         }
                         LiquidGlassPillDivider(darkTheme)
@@ -557,18 +588,193 @@ fun PreviewReaderScreen(
                 }
             }
 
-            // Transient Liquid Glass Status Toast
+            // Floating Liquid Glass Selected-Annotation Inspector Callout (authentic Preview tap-to-select, edit & delete!)
+            val selAnnot = state.selectedAnnotation
+            var editingAnnot by remember { mutableStateOf<com.apple.preview.pdfengine.PdfAnnotationInfo?>(null) }
             AnimatedVisibility(
-                visible = state.statusToast != null,
+                visible = selAnnot != null && sel == null,
+                enter = scaleIn(initialScale = 0.9f, animationSpec = PreviewMotion.appleSpring()) + fadeIn(PreviewMotion.appleSpring()),
+                exit = scaleOut(targetScale = 0.92f, animationSpec = PreviewMotion.appleSpring()) + fadeOut(PreviewMotion.appleSpring()),
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .navigationBarsPadding()
+                    .padding(
+                        start = if (isLandscapeDesktop && state.sidebarVisible) 196.dp else 0.dp,
+                        bottom = 22.dp
+                    )
+            ) {
+                if (selAnnot != null) {
+                    val annotLabel = when (selAnnot.type) {
+                        PdfAnnotationType.HIGHLIGHT -> s.highlight
+                        PdfAnnotationType.UNDERLINE -> s.underline
+                        PdfAnnotationType.STRIKEOUT -> s.strikethrough
+                        PdfAnnotationType.TEXT_NOTE -> s.stickyNote
+                        PdfAnnotationType.FREE_TEXT -> s.textBox
+                        else -> s.annotation
+                    }
+                    LiquidGlassPill(
+                        darkTheme = darkTheme,
+                        height = 42.dp,
+                        horizontalPadding = 12.dp
+                    ) {
+                        AppleText(
+                            text = s.selectedAnnotLabel(annotLabel, selAnnot.contents),
+                            color = primaryText,
+                            fontSize = 12.5.sp,
+                            fontWeight = FontWeight.Medium,
+                            maxLines = 1
+                        )
+                        if (selAnnot.type == PdfAnnotationType.HIGHLIGHT) {
+                            Spacer(Modifier.width(8.dp))
+                            LiquidGlassPillDivider(darkTheme)
+                            Spacer(Modifier.width(4.dp))
+                            HighlightColorOption.entries.forEach { opt ->
+                                Box(
+                                    modifier = Modifier
+                                        .padding(horizontal = 3.5.dp)
+                                        .size(18.dp)
+                                        .clip(CircleShape)
+                                        .background(opt.composeColor.copy(alpha = 1f))
+                                        .border(0.6.dp, if (darkTheme) Color(0x44FFFFFF) else Color(0x22000000), CircleShape)
+                                        .clickable {
+                                            viewModel.restyleSelectedAnnotation(opt.argb)
+                                        }
+                                )
+                            }
+                        }
+                        if (selAnnot.type == PdfAnnotationType.FREE_TEXT || selAnnot.type == PdfAnnotationType.TEXT_NOTE) {
+                            Spacer(Modifier.width(8.dp))
+                            LiquidGlassPillDivider(darkTheme)
+                            LiquidGlassSegmentButton(
+                                onClick = { editingAnnot = selAnnot },
+                                darkTheme = darkTheme,
+                                horizontalPadding = 8.dp
+                            ) {
+                                AppleText(
+                                    text = if (s.isEn) "Edit" else "编辑",
+                                    color = PreviewColors.AppleBlue,
+                                    fontSize = 12.5.sp,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                            }
+                        }
+                        if (selAnnot.type !in setOf(PdfAnnotationType.HIGHLIGHT, PdfAnnotationType.UNDERLINE, PdfAnnotationType.STRIKEOUT)) {
+                            Spacer(Modifier.width(4.dp))
+                            LiquidGlassPillDivider(darkTheme)
+                            LiquidGlassSegmentButton(
+                                onClick = { viewModel.duplicateSelectedAnnotation() },
+                                darkTheme = darkTheme,
+                                horizontalPadding = 8.dp
+                            ) {
+                                AppleText(
+                                    text = if (s.isEn) "Duplicate" else "复制",
+                                    color = primaryText,
+                                    fontSize = 12.5.sp,
+                                    fontWeight = FontWeight.Medium
+                                )
+                            }
+                        }
+                        Spacer(Modifier.width(8.dp))
+                        LiquidGlassPillDivider(darkTheme)
+                        LiquidGlassSegmentButton(
+                            onClick = { viewModel.deleteAnnotation(selAnnot.pageIndex, selAnnot.annotIndex) },
+                            darkTheme = darkTheme,
+                            horizontalPadding = 8.dp
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                AppleIcon(SfSymbols.Trash, s.delete, tint = Color(0xFFE53935), modifier = Modifier.size(16.dp))
+                                AppleText(s.delete, color = Color(0xFFE53935), fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold)
+                            }
+                        }
+                        LiquidGlassPillDivider(darkTheme)
+                        LiquidGlassSegmentButton(
+                            onClick = { viewModel.selectAnnotation(null) },
+                            darkTheme = darkTheme,
+                            horizontalPadding = 6.dp
+                        ) {
+                            AppleIcon(SfSymbols.Close, "取消选中", tint = secondaryText, modifier = Modifier.size(14.dp))
+                        }
+                    }
+                }
+            }
+
+            // Floating Liquid Glass Crop Selection Callout Pill (authentic macOS Preview Crop action!)
+            val cropSel = state.cropSelection
+            AnimatedVisibility(
+                visible = cropSel != null,
+                enter = scaleIn(initialScale = 0.9f, animationSpec = PreviewMotion.appleSpring()) + fadeIn(PreviewMotion.appleSpring()),
+                exit = scaleOut(targetScale = 0.92f, animationSpec = PreviewMotion.appleSpring()) + fadeOut(PreviewMotion.appleSpring()),
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .navigationBarsPadding()
+                    .padding(
+                        start = if (isLandscapeDesktop && state.sidebarVisible) 196.dp else 0.dp,
+                        bottom = 22.dp
+                    )
+            ) {
+                if (cropSel != null) {
+                    LiquidGlassPill(
+                        darkTheme = darkTheme,
+                        height = 42.dp,
+                        horizontalPadding = 12.dp
+                    ) {
+                        LiquidGlassSegmentButton(
+                            onClick = { viewModel.applyCropSelection() },
+                            darkTheme = darkTheme,
+                            horizontalPadding = 10.dp
+                        ) {
+                            AppleText(
+                                text = if (s.isEn) "Crop Page" else "裁剪页面",
+                                color = PreviewColors.AppleBlue,
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
+                        LiquidGlassPillDivider(darkTheme)
+                        LiquidGlassSegmentButton(
+                            onClick = { viewModel.setCropSelection(cropSel.first, null) },
+                            darkTheme = darkTheme,
+                            horizontalPadding = 10.dp
+                        ) {
+                            AppleText(
+                                text = s.cancel,
+                                color = primaryText,
+                                fontSize = 12.5.sp
+                            )
+                        }
+                    }
+                }
+            }
+
+            // Transient Liquid Glass Status Toast (retains last non-blank text during fadeOut so it NEVER flashes an empty pill!)
+            var lastToastText by remember { mutableStateOf("") }
+            if (!state.statusToast.isNullOrBlank()) {
+                lastToastText = state.statusToast
+            }
+            val hasBottomCallout = (sel != null && sel.text.isNotBlank()) || selAnnot != null || cropSel != null
+            AnimatedVisibility(
+                visible = !state.statusToast.isNullOrBlank(),
                 enter = fadeIn(),
                 exit = fadeOut(),
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
                     .navigationBarsPadding()
-                    .padding(bottom = if (!isLandscapeDesktop && showChrome) 68.dp else 26.dp)
+                    .padding(
+                        start = if (isLandscapeDesktop && state.sidebarVisible) 196.dp else 0.dp,
+                        bottom = when {
+                            hasBottomCallout -> 76.dp
+                            !isLandscapeDesktop && showChrome -> 68.dp
+                            else -> 26.dp
+                        }
+                    )
             ) {
-                LiquidGlassPill(darkTheme = darkTheme, height = 36.dp, horizontalPadding = 16.dp) {
-                    AppleText(state.statusToast.orEmpty(), color = primaryText, fontSize = 12.sp)
+                if (lastToastText.isNotBlank()) {
+                    LiquidGlassPill(darkTheme = darkTheme, height = 36.dp, horizontalPadding = 16.dp) {
+                        AppleText(lastToastText, color = primaryText, fontSize = 12.sp)
+                    }
                 }
             }
 
@@ -580,9 +786,10 @@ fun PreviewReaderScreen(
                     darkTheme = darkTheme,
                     onToggleTheme = onToggleTheme,
                     onToggleDarkInvert = { viewModel.toggleDarkInvert() },
+                    onSelectLanguage = onSelectLanguage,
                     onSelectHighlightMode = onSelectHighlightMode,
                     onSelectHighlightColor = onSelectHighlightColor,
-                    onSavePdf = { viewModel.savePdfChanges() },
+                    onSelectToastLevel = onSelectToastLevel,
                     onPrintPdf = {
                         val pm = context.getSystemService(Context.PRINT_SERVICE) as PrintManager
                         viewModel.printCurrentDocument(pm)
@@ -607,6 +814,19 @@ fun PreviewReaderScreen(
                     darkTheme = darkTheme,
                     onConfirm = { text -> viewModel.commitPointText(req.pageIndex, req.normX, req.normY, text, req.isTextBox) },
                     onDismiss = { viewModel.setPendingPointInput(null) }
+                )
+            }
+
+            editingAnnot?.let { target ->
+                PointTextInputDialog(
+                    isTextBox = target.type == PdfAnnotationType.FREE_TEXT,
+                    initialText = target.contents,
+                    isEdit = true,
+                    darkTheme = darkTheme,
+                    onConfirm = { newText ->
+                        viewModel.updateAnnotationContents(target.pageIndex, target.annotIndex, newText)
+                    },
+                    onDismiss = { editingAnnot = null }
                 )
             }
 
@@ -663,7 +883,7 @@ private fun PortraitBottomScrubberPill(
         ) {
             LiquidGlassPill(darkTheme = darkTheme, height = 34.dp, horizontalPadding = 14.dp) {
                 AppleText(
-                    text = "第 ${displayPage + 1} 页" + if (!chapterTitle.isNullOrBlank()) " · $chapterTitle" else "",
+                    text = appStrings().pageNumberLabel(displayPage + 1) + if (!chapterTitle.isNullOrBlank()) " · $chapterTitle" else "",
                     color = primaryText,
                     fontSize = 12.sp,
                     fontWeight = FontWeight.SemiBold,

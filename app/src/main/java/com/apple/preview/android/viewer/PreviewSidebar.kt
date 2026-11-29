@@ -47,6 +47,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.apple.preview.android.settings.PreviewSettings
+import com.apple.preview.android.settings.SidebarHighlightColor
+import com.apple.preview.android.settings.SidebarHighlightMode
+import com.apple.preview.android.settings.appStrings
 import com.apple.preview.liquidglass.AppleHairlineDivider
 import com.apple.preview.liquidglass.AppleIcon
 import com.apple.preview.liquidglass.AppleMenuItem
@@ -318,18 +321,30 @@ private fun ThumbnailSidebarList(
                             )
                             .padding(horizontal = 3.dp, vertical = 2.dp)
                     ) {
-                        // Exact Preview thumbnail selection ring: hugs ONLY the page card (page number sits cleanly below!)
-                        Box(
+                        // Exact macOS 27 Preview thumbnail selection card (03_mac_sidebar_menu.png):
+                        // Unified rounded slate/accent card wrapping the page thumbnail + crisp white page number inside bottom band!
+                        val selectedNumberColor = if (isSelected) {
+                            if (settings.sidebarHighlightColor == SidebarHighlightColor.GRAPHITE && !darkTheme && (!sidebarFocused || settings.sidebarHighlightMode == SidebarHighlightMode.FOCUS_AWARE)) {
+                                primaryText
+                            } else {
+                                Color.White
+                            }
+                        } else secondaryText
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .clip(RoundedCornerShape(8.dp))
                                 .background(frameColor)
-                                .padding(4.dp)
+                                .padding(start = 5.dp, end = 5.dp, top = 5.dp, bottom = 4.dp)
                         ) {
+                            val thumbAspect = thumbBitmap?.let { bmp ->
+                                if (bmp.height > 0) (bmp.width.toFloat() / bmp.height.toFloat()).coerceIn(0.45f, 1.85f) else 0.707f
+                            } ?: 0.707f
                             Box(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .aspectRatio(0.707f)
+                                    .aspectRatio(thumbAspect)
                                     .then(
                                         if (!isSelected) {
                                             Modifier.shadow(
@@ -357,26 +372,10 @@ private fun ThumbnailSidebarList(
                                     )
                                 }
                             }
-                        }
-                        Spacer(Modifier.height(4.dp))
-                        // Page number always sits outside below the thumbnail card, matching real Preview 1:1
-                        val pillNumberBg = if (isSelected && sidebarFocused && !settings.sidebarHighlightColor.isSubtleNeutral) {
-                            activeBgColor
-                        } else Color.Transparent
-                        val numberTextColor = when {
-                            pillNumberBg != Color.Transparent -> activeLabelColor
-                            isSelected -> primaryText
-                            else -> secondaryText
-                        }
-                        Box(
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(4.dp))
-                                .background(pillNumberBg)
-                                .padding(horizontal = if (pillNumberBg != Color.Transparent) 6.dp else 2.dp, vertical = 1.dp)
-                        ) {
+                            Spacer(Modifier.height(3.dp))
                             AppleText(
                                 text = "${pageIdx + 1}",
-                                color = numberTextColor,
+                                color = selectedNumberColor,
                                 fontSize = 11.sp,
                                 fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
                                 fontFeatureSettings = "tnum"
@@ -384,23 +383,24 @@ private fun ThumbnailSidebarList(
                         }
                     }
 
+                    val menuS = appStrings()
                     PreviewDropdownMenu(expanded = showPageMenu, onDismissRequest = { showPageMenu = false }, darkTheme = darkTheme) {
                         AppleMenuItem(
                             leadingIcon = { AppleIcon(SfSymbols.RotateLeft, null, tint = primaryText, modifier = Modifier.size(17.dp)) },
-                            text = "向左旋转",
+                            text = menuS.rotatePageLeft,
                             darkTheme = darkTheme,
                             onClick = { showPageMenu = false; onRotatePage(pageIdx) }
                         )
                         AppleMenuItem(
                             leadingIcon = { AppleIcon(SfSymbols.Plus, null, tint = primaryText, modifier = Modifier.size(17.dp)) },
-                            text = "在后面插入空白页",
+                            text = menuS.insertBlankAfter,
                             darkTheme = darkTheme,
                             onClick = { showPageMenu = false; onInsertBlankPage(pageIdx) }
                         )
                         if (pageIdx > 0) {
                             AppleMenuItem(
                                 leadingIcon = { AppleIcon(SfSymbols.ArrowUp, null, tint = primaryText, modifier = Modifier.size(17.dp)) },
-                                text = "上移一页",
+                                text = menuS.moveUp,
                                 darkTheme = darkTheme,
                                 onClick = { showPageMenu = false; onMovePage(pageIdx, pageIdx - 1) }
                             )
@@ -408,7 +408,7 @@ private fun ThumbnailSidebarList(
                         if (pageIdx < state.pageCount - 1) {
                             AppleMenuItem(
                                 leadingIcon = { AppleIcon(SfSymbols.ArrowDown, null, tint = primaryText, modifier = Modifier.size(17.dp)) },
-                                text = "下移一页",
+                                text = menuS.moveDown,
                                 darkTheme = darkTheme,
                                 onClick = { showPageMenu = false; onMovePage(pageIdx, pageIdx + 1) }
                             )
@@ -417,7 +417,7 @@ private fun ThumbnailSidebarList(
                             AppleHairlineDivider(darkTheme, modifier = Modifier.padding(vertical = 3.dp))
                             AppleMenuItem(
                                 leadingIcon = { AppleIcon(SfSymbols.Trash, null, tint = Color(0xFFE53935), modifier = Modifier.size(17.dp)) },
-                                text = "删除此页",
+                                text = menuS.deletePage,
                                 textColor = Color(0xFFE53935),
                                 darkTheme = darkTheme,
                                 onClick = { showPageMenu = false; onDeletePage(pageIdx) }
@@ -428,31 +428,27 @@ private fun ThumbnailSidebarList(
             }
         }
 
-        // Exact bottom-left plus.circle SF icon from macOS 27 Preview (soft gradient fade in floating glass overlay)
-        Column(
+        // Exact bottom-left plus.circle SF icon from macOS 27 Preview (soft bottom fade, zero harsh divider bar!)
+        Box(
             modifier = Modifier
                 .align(Alignment.BottomStart)
                 .fillMaxWidth()
                 .background(
-                    if (floatingOverlay) {
-                        androidx.compose.ui.graphics.Brush.verticalGradient(
-                            colors = if (darkTheme) {
+                    androidx.compose.ui.graphics.Brush.verticalGradient(
+                        colors = if (floatingOverlay) {
+                            if (darkTheme) {
                                 listOf(Color(0x001E1E22), Color(0xCC1C1C20), Color(0xF21A1A1E))
                             } else {
                                 listOf(Color(0x00F6F6F8), Color(0xCCF4F4F6), Color(0xF2F2F2F5))
                             }
-                        )
-                    } else {
-                        androidx.compose.ui.graphics.SolidColor(
-                            if (darkTheme) PreviewColors.SidebarDarkBg else PreviewColors.SidebarLightBg
-                        )
-                    }
+                        } else {
+                            val bg = if (darkTheme) PreviewColors.SidebarDarkBg else PreviewColors.SidebarLightBg
+                            listOf(bg.copy(alpha = 0f), bg.copy(alpha = 0.85f), bg)
+                        }
+                    )
                 )
         ) {
-            if (!floatingOverlay) {
-                AppleHairlineDivider(darkTheme)
-            }
-            Box(modifier = Modifier.padding(horizontal = 12.dp, vertical = if (floatingOverlay) 9.dp else 7.dp)) {
+            Box(modifier = Modifier.padding(horizontal = if (floatingOverlay) 14.dp else 11.dp, vertical = if (floatingOverlay) 10.dp else 8.dp)) {
                 Box(
                     modifier = Modifier
                         .size(26.dp)
@@ -462,7 +458,7 @@ private fun ThumbnailSidebarList(
                 ) {
                     AppleIcon(
                         drawableRes = SfSymbols.PlusCircle,
-                        contentDescription = "插入空白页",
+                        contentDescription = appStrings().insertBlankAfter,
                         tint = primaryText.copy(alpha = 0.72f),
                         modifier = Modifier.size(18.dp)
                     )
@@ -480,14 +476,16 @@ private fun OutlineSidebarList(
     darkTheme: Boolean,
     onSelectPage: (Int) -> Unit
 ) {
+    val s = appStrings()
     if (state.outline.isEmpty()) {
         Box(modifier = Modifier.fillMaxSize().padding(16.dp), contentAlignment = Alignment.Center) {
-            AppleText("本文稿无目录大纲", color = secondaryText, fontSize = 12.sp)
+            AppleText(s.noOutline, color = secondaryText, fontSize = 12.sp)
         }
         return
     }
     val activeOutlineIdx = remember(state.outline, state.currentPage) {
-        state.outline.indexOfLast { it.pageIndex in 0..state.currentPage }.coerceAtLeast(0)
+        val exact = state.outline.indexOfFirst { it.pageIndex == state.currentPage }
+        if (exact >= 0) exact else state.outline.indexOfLast { it.pageIndex in 0..state.currentPage }.coerceAtLeast(0)
     }
     val outlineListState = rememberLazyListState(
         initialFirstVisibleItemIndex = (activeOutlineIdx - 2).coerceAtLeast(0)
@@ -544,9 +542,10 @@ private fun NotesSidebarList(
     secondaryText: Color,
     onDeleteAnnotation: (Int, Int) -> Unit
 ) {
+    val s = appStrings()
     if (state.pageAnnotations.isEmpty()) {
         Box(modifier = Modifier.fillMaxSize().padding(16.dp), contentAlignment = Alignment.Center) {
-            AppleText("当前页暂无高亮或批注", color = secondaryText, fontSize = 12.sp)
+            AppleText(s.noPageNotes, color = secondaryText, fontSize = 12.sp)
         }
         return
     }
@@ -557,17 +556,14 @@ private fun NotesSidebarList(
     ) {
         itemsIndexed(state.pageAnnotations) { _, annot ->
             val cardShape = RoundedCornerShape(10.dp)
-            val cnType = when (annot.type.name) {
-                "HIGHLIGHT" -> "高亮"
-                "UNDERLINE" -> "下划线"
-                "STRIKEOUT" -> "删除线"
-                "INK" -> "涂鸦/图形"
-                "TEXT_NOTE", "TEXT" -> "便签"
-                "FREE_TEXT" -> "文本框"
-                "SQUARE" -> "矩形"
-                "CIRCLE" -> "椭圆"
-                "LINE" -> "直线"
-                else -> "批注"
+            val annotType = when (annot.type.name) {
+                "HIGHLIGHT" -> s.highlight
+                "UNDERLINE" -> s.underline
+                "STRIKEOUT" -> s.strikethrough
+                "INK" -> s.inkOrShape
+                "TEXT_NOTE", "TEXT" -> s.stickyNote
+                "FREE_TEXT" -> s.textBox
+                else -> s.annotation
             }
             Column(
                 modifier = Modifier
@@ -589,7 +585,7 @@ private fun NotesSidebarList(
                     )
                     Spacer(Modifier.width(6.dp))
                     AppleText(
-                        text = "$cnType · 第 ${annot.pageIndex + 1} 页",
+                        text = "$annotType · ${s.pageNumberLabel(annot.pageIndex + 1)}",
                         color = secondaryText,
                         fontSize = 10.5.sp,
                         fontFeatureSettings = "tnum",
@@ -604,7 +600,7 @@ private fun NotesSidebarList(
                     ) {
                         AppleIcon(
                             drawableRes = SfSymbols.Trash,
-                            contentDescription = "删除批注",
+                            contentDescription = s.delete,
                             tint = secondaryText,
                             modifier = Modifier.size(14.dp)
                         )
@@ -632,9 +628,10 @@ private fun BookmarksSidebarList(
     secondaryText: Color,
     onSelectPage: (Int) -> Unit
 ) {
+    val s = appStrings()
     if (state.bookmarks.isEmpty()) {
         Box(modifier = Modifier.fillMaxSize().padding(16.dp), contentAlignment = Alignment.Center) {
-            AppleText("暂无书签\n点击书签图标添加", color = secondaryText, fontSize = 12.sp)
+            AppleText(s.noBookmarks, color = secondaryText, fontSize = 12.sp)
         }
         return
     }
@@ -654,7 +651,7 @@ private fun BookmarksSidebarList(
             ) {
                 AppleIcon(SfSymbols.BookmarkFilled, null, tint = PreviewColors.AppleBlue, modifier = Modifier.size(16.dp))
                 Spacer(Modifier.width(8.dp))
-                AppleText(bm.label, color = primaryText, fontSize = 13.sp, modifier = Modifier.weight(1f))
+                AppleText(s.pageNumberLabel(bm.pageIndex + 1), color = primaryText, fontSize = 13.sp, modifier = Modifier.weight(1f))
                 AppleText("${bm.pageIndex + 1}", color = secondaryText, fontSize = 11.sp)
             }
         }
@@ -672,10 +669,10 @@ private fun SearchSidebarList(
     darkTheme: Boolean,
     onSelectResult: (Int) -> Unit
 ) {
+    val s = appStrings()
     Column(modifier = Modifier.fillMaxSize()) {
         AppleText(
-            text = if (isSearching) "正在搜索「$query」… (${results.size})"
-            else "找到 ${results.size} 处「$query」",
+            text = s.searchingStatus(query, results.size, isSearching),
             color = secondaryText,
             fontSize = 11.sp,
             fontWeight = FontWeight.Medium,
@@ -698,7 +695,7 @@ private fun SearchSidebarList(
                         .padding(8.dp)
                 ) {
                     AppleText(
-                        text = "第 ${hit.pageIndex + 1} 页",
+                        text = s.pageNumberLabel(hit.pageIndex + 1),
                         color = if (active) PreviewColors.AppleBlue else secondaryText,
                         fontSize = 10.sp,
                         fontWeight = FontWeight.SemiBold

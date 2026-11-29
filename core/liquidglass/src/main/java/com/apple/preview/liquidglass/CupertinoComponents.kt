@@ -27,14 +27,20 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -92,13 +98,13 @@ fun AppleText(
     maxLines: Int = Int.MAX_VALUE,
     overflow: TextOverflow = TextOverflow.Clip
 ) {
-    val appleFamily = rememberAppleFontFamily(fontWeight)
-    val effectiveLetterSpacing = if (letterSpacing != TextUnit.Unspecified) {
-        letterSpacing
-    } else if (fontWeight >= FontWeight.SemiBold) {
-        (-0.20).sp
-    } else {
-        (-0.06).sp
+    val isDisplay = fontSize.value >= 20f
+    val appleFamily = rememberAppleFontFamily(fontWeight, isDisplay = isDisplay)
+    val hasCjk = remember(text) { text.any { it.code > 0x2E80 } }
+    val effectiveLetterSpacing = when {
+        hasCjk -> 0.sp
+        letterSpacing != TextUnit.Unspecified -> letterSpacing
+        else -> 0.sp
     }
     BasicText(
         text = text,
@@ -110,7 +116,9 @@ fun AppleText(
             fontSize = fontSize,
             lineHeight = lineHeight,
             fontFamily = appleFamily,
-            fontWeight = fontWeight,
+            // Exact native weight is already baked into appleFamily (SF Pro variable wght + PingFang SC);
+            // passing Normal here prevents Android Skia synthetic fake-bolding & preserves PingFang SC CJK fallback!
+            fontWeight = FontWeight.Normal,
             letterSpacing = effectiveLetterSpacing,
             fontFeatureSettings = fontFeatureSettings,
             textAlign = textAlign
@@ -295,6 +303,7 @@ fun PreviewDropdownMenu(
     darkTheme: Boolean = false,
     alignment: Alignment = Alignment.TopStart,
     yOffsetDp: Dp = 44.dp,
+    minWidth: Dp = 180.dp,
     content: @Composable ColumnScope.() -> Unit
 ) {
     if (!expanded) return
@@ -303,6 +312,7 @@ fun PreviewDropdownMenu(
     val shape = RoundedCornerShape(15.dp)
 
     var visible by remember { mutableStateOf(false) }
+    val openedAtMs = remember { android.os.SystemClock.uptimeMillis() }
     LaunchedEffect(Unit) { visible = true }
     val anim by animateFloatAsState(
         targetValue = if (visible) 1f else 0f,
@@ -313,7 +323,12 @@ fun PreviewDropdownMenu(
     Popup(
         alignment = alignment,
         offset = IntOffset(0, yOffsetPx),
-        onDismissRequest = onDismissRequest,
+        onDismissRequest = {
+            // Guard against the long-press finger UP event dismissing the popup right as it opens
+            if (android.os.SystemClock.uptimeMillis() - openedAtMs >= 260L) {
+                onDismissRequest()
+            }
+        },
         properties = PopupProperties(focusable = true)
     ) {
         val rimBrush = Brush.verticalGradient(
@@ -336,7 +351,7 @@ fun PreviewDropdownMenu(
         ) {
             Column(
                 modifier = Modifier
-                    .widthIn(min = 180.dp, max = 252.dp)
+                    .widthIn(min = minWidth, max = 252.dp)
                     .shadow(18.dp, shape, ambientColor = Color(0x28000000), spotColor = Color(0x38000000))
                     .clip(shape)
                     .background(glassBrush)
@@ -427,12 +442,20 @@ fun AppleTextField(
     darkTheme: Boolean = false,
     singleLine: Boolean = true,
     minLines: Int = 1,
+    autoFocus: Boolean = false,
     keyboardOptions: KeyboardOptions = KeyboardOptions.Default,
+    keyboardActions: KeyboardActions = KeyboardActions.Default,
     modifier: Modifier = Modifier
 ) {
     val shape = RoundedCornerShape(11.dp)
     val primaryText = if (darkTheme) PreviewColors.TextPrimaryDark else PreviewColors.TextPrimaryLight
     val secondaryText = if (darkTheme) PreviewColors.TextSecondaryDark else PreviewColors.TextSecondaryLight
+    val focusRequester = remember { FocusRequester() }
+    if (autoFocus) {
+        LaunchedEffect(Unit) {
+            runCatching { focusRequester.requestFocus() }
+        }
+    }
 
     Box(
         modifier = modifier
@@ -453,9 +476,12 @@ fun AppleTextField(
             singleLine = singleLine,
             minLines = minLines,
             keyboardOptions = keyboardOptions,
+            keyboardActions = keyboardActions,
             textStyle = TextStyle(color = primaryText, fontSize = 14.sp, fontFamily = appleFamily),
             cursorBrush = SolidColor(PreviewColors.AppleBlue),
-            modifier = Modifier.fillMaxWidth()
+            modifier = Modifier
+                .fillMaxWidth()
+                .then(if (autoFocus) Modifier.focusRequester(focusRequester) else Modifier)
         )
     }
 }
@@ -663,7 +689,8 @@ fun AppleGlassPopoverPanel(
         LiquidGlassPanel(
             modifier = Modifier
                 .statusBarsPadding()
-                .padding(top = topMargin, start = horizontalMargin, end = horizontalMargin, bottom = 20.dp)
+                .navigationBarsPadding()
+                .padding(top = topMargin, start = horizontalMargin, end = horizontalMargin, bottom = 16.dp)
                 .widthIn(min = minWidth, max = maxWidth)
                 .graphicsLayer {
                     val s = 0.92f + 0.08f * anim
@@ -680,7 +707,9 @@ fun AppleGlassPopoverPanel(
             darkTheme = darkTheme,
             cornerRadius = 20.dp
         ) {
-            Column(modifier = Modifier.padding(horizontal = 18.dp, vertical = 16.dp)) {
+            Column(
+                modifier = Modifier.padding(horizontal = 18.dp, vertical = 16.dp)
+            ) {
                 AppleText(
                     text = title,
                     color = primaryText,
@@ -689,9 +718,14 @@ fun AppleGlassPopoverPanel(
                     letterSpacing = (-0.2).sp
                 )
                 Spacer(Modifier.height(11.dp))
-                content()
+                Column(
+                    modifier = Modifier
+                        .weight(1f, fill = false)
+                        .verticalScroll(rememberScrollState()),
+                    content = content
+                )
                 if (actions != null) {
-                    Spacer(Modifier.height(14.dp))
+                    Spacer(Modifier.height(12.dp))
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),

@@ -37,6 +37,7 @@ object SfSymbols {
     val DocBadgePlus = R.drawable.sf_doc_badge_plus
     val EllipsisCircle = R.drawable.sf_ellipsis_circle
     val InfoCircle = R.drawable.sf_info_circle
+    val Gear = R.drawable.sf_gearshape
     val GridSquares = R.drawable.sf_grid
     val ListBullet = R.drawable.sf_list
     val SortArrows = R.drawable.sf_sort

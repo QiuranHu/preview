@@ -43,6 +43,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.apple.preview.android.settings.appStrings
 import com.apple.preview.liquidglass.AppleHairlineDivider
 import com.apple.preview.liquidglass.AppleIcon
 import com.apple.preview.liquidglass.AppleMenuItem
@@ -87,6 +88,7 @@ fun PreviewTopToolbar(
     onSearchNext: () -> Unit,
     onSearchPrev: () -> Unit
 ) {
+    val s = appStrings()
     val screenWidthDp = LocalConfiguration.current.screenWidthDp
     val isLandscapeDesktop = screenWidthDp >= 900
     val pillH: Dp = if (isLandscapeDesktop) 36.dp else 42.dp
@@ -188,28 +190,28 @@ fun PreviewTopToolbar(
                     ) {
                         AppleMenuItem(
                             leadingIcon = { AppleIcon(SfSymbols.GridSquares, null, tint = if (state.sidebarTab == SidebarTab.THUMBNAILS) PreviewColors.AppleBlue else primaryText, modifier = Modifier.size(19.5.dp)) },
-                            text = "缩略图",
+                            text = s.thumbnails,
                             fontWeight = if (state.sidebarTab == SidebarTab.THUMBNAILS) FontWeight.SemiBold else FontWeight.Normal,
                             darkTheme = darkTheme,
                             onClick = { onSelectSidebarTab(SidebarTab.THUMBNAILS); showSidebarMenu = false }
                         )
                         AppleMenuItem(
                             leadingIcon = { AppleIcon(SfSymbols.ListBullet, null, tint = if (state.sidebarTab == SidebarTab.TOC) PreviewColors.AppleBlue else primaryText, modifier = Modifier.size(19.5.dp)) },
-                            text = "目录 (${state.outline.size})",
+                            text = "${s.toc} (${state.outline.size})",
                             fontWeight = if (state.sidebarTab == SidebarTab.TOC) FontWeight.SemiBold else FontWeight.Normal,
                             darkTheme = darkTheme,
                             onClick = { onSelectSidebarTab(SidebarTab.TOC); showSidebarMenu = false }
                         )
                         AppleMenuItem(
                             leadingIcon = { AppleIcon(SfSymbols.StickyNote, null, tint = if (state.sidebarTab == SidebarTab.NOTES) PreviewColors.AppleBlue else primaryText, modifier = Modifier.size(19.5.dp)) },
-                            text = "高亮与笔记",
+                            text = s.highlightsAndNotes,
                             fontWeight = if (state.sidebarTab == SidebarTab.NOTES) FontWeight.SemiBold else FontWeight.Normal,
                             darkTheme = darkTheme,
                             onClick = { onSelectSidebarTab(SidebarTab.NOTES); showSidebarMenu = false }
                         )
                         AppleMenuItem(
                             leadingIcon = { AppleIcon(SfSymbols.BookmarkOutline, null, tint = if (state.sidebarTab == SidebarTab.BOOKMARKS) PreviewColors.AppleBlue else primaryText, modifier = Modifier.size(19.5.dp)) },
-                            text = "书签 (${state.bookmarks.size})",
+                            text = "${s.bookmarks} (${state.bookmarks.size})",
                             fontWeight = if (state.sidebarTab == SidebarTab.BOOKMARKS) FontWeight.SemiBold else FontWeight.Normal,
                             darkTheme = darkTheme,
                             onClick = { onSelectSidebarTab(SidebarTab.BOOKMARKS); showSidebarMenu = false }
@@ -217,7 +219,7 @@ fun PreviewTopToolbar(
                         AppleHairlineDivider(darkTheme, modifier = Modifier.padding(vertical = 3.dp))
                         PdfViewMode.entries.forEach { mode ->
                             AppleMenuItem(
-                                text = mode.label,
+                                text = s.viewModeLabel(mode.name),
                                 checked = state.viewMode == mode,
                                 reserveCheckSlot = true,
                                 darkTheme = darkTheme,
@@ -234,13 +236,13 @@ fun PreviewTopToolbar(
                                     modifier = Modifier.size(18.5.dp)
                                 )
                             },
-                            text = if (isBookmarked) "移除当前页书签" else "添加当前页书签",
+                            text = if (isBookmarked) s.removeBookmark else s.addBookmark,
                             darkTheme = darkTheme,
                             onClick = { onToggleBookmark(); showSidebarMenu = false }
                         )
                         AppleMenuItem(
                             leadingIcon = { AppleIcon(SfSymbols.SidebarLeft, null, tint = secondaryText, modifier = Modifier.size(19.5.dp)) },
-                            text = if (state.sidebarVisible) "隐藏边栏" else "显示边栏",
+                            text = if (state.sidebarVisible) s.hideSidebar else s.showSidebar,
                             darkTheme = darkTheme,
                             onClick = { onToggleSidebar(); showSidebarMenu = false }
                         )
@@ -268,8 +270,7 @@ fun PreviewTopToolbar(
                         overflow = TextOverflow.Ellipsis
                     )
                     AppleText(
-                        text = "页码：${state.currentPage + 1}/${state.pageCount.coerceAtLeast(1)}" +
-                            if (state.hasUnsavedChanges) " · 已编辑" else "",
+                        text = s.pageCounter(state.currentPage + 1, state.pageCount.coerceAtLeast(1)),
                         color = if (darkTheme) PreviewColors.TextSecondaryDark else Color(0xFF86868B),
                         fontSize = 11.sp,
                         lineHeight = 13.5.sp,
@@ -297,8 +298,7 @@ fun PreviewTopToolbar(
                         overflow = TextOverflow.Ellipsis
                     )
                     AppleText(
-                        text = "页码：${state.currentPage + 1}/${state.pageCount.coerceAtLeast(1)}" +
-                            if (state.hasUnsavedChanges) " · 已编辑" else "",
+                        text = s.pageCounter(state.currentPage + 1, state.pageCount.coerceAtLeast(1)),
                         color = if (darkTheme) PreviewColors.TextSecondaryDark else Color(0xFF86868B),
                         fontSize = 11.sp,
                         lineHeight = 13.5.sp,
@@ -322,8 +322,14 @@ fun PreviewTopToolbar(
                             darkTheme = darkTheme,
                             horizontalPadding = 4.dp
                         ) {
+                            val atActual = !state.fitWidthMode && abs(state.zoomScale - 1f) <= 0.02f
                             if (abs(state.zoomScale - 1f) <= 0.02f) {
-                                AppleIcon(SfSymbols.ZoomActual, "缩放选项", tint = primaryText, modifier = Modifier.size(28.dp))
+                                AppleIcon(
+                                    SfSymbols.ZoomActual,
+                                    "缩放选项",
+                                    tint = if (atActual) primaryText.copy(alpha = 0.42f) else primaryText,
+                                    modifier = Modifier.size(28.dp)
+                                )
                             } else {
                                 AppleText(
                                     "${(state.zoomScale * 100).toInt()}%",
@@ -346,22 +352,23 @@ fun PreviewTopToolbar(
                         alignment = Alignment.TopCenter,
                         yOffsetDp = pillH + 6.dp
                     ) {
+                        val fitPctLabel = state.fitWidthScale?.let { " (${(it * 100).toInt()}%)" }.orEmpty()
                         AppleMenuItem(
-                            text = "适合宽度",
+                            text = "${s.fitToWidth}$fitPctLabel",
                             checked = state.fitWidthMode,
                             reserveCheckSlot = true,
                             darkTheme = darkTheme,
                             onClick = { onToggleFitWidth(); showZoomMenu = false }
                         )
                         AppleMenuItem(
-                            text = "实际大小 (100%)",
+                            text = s.actualSize,
                             checked = !state.fitWidthMode && abs(state.zoomScale - 1f) <= 0.02f,
                             reserveCheckSlot = true,
                             darkTheme = darkTheme,
                             onClick = { onZoomReset(); showZoomMenu = false }
                         )
                         AppleHairlineDivider(darkTheme, modifier = Modifier.padding(vertical = 3.dp))
-                        listOf(0.75f, 1.0f, 1.12f, 1.25f, 1.5f, 2.0f).forEach { preset ->
+                        listOf(0.75f, 1.0f, 1.25f, 1.5f, 2.0f).forEach { preset ->
                             AppleMenuItem(
                                 text = "${(preset * 100).toInt()}%",
                                 checked = !state.fitWidthMode && abs(state.zoomScale - preset) <= 0.02f,
@@ -386,7 +393,7 @@ fun PreviewTopToolbar(
                 )
 
                 // Pill 3: [ Selection/Crop | Rotate Left | Form Fill / Text Input ] matching real Preview semantics 1:1
-                val isRectActive = state.activeTool == MarkupTool.RECTANGLE
+                val isRectActive = state.activeTool == MarkupTool.RECT_SELECT
                 val isFormFillActive = state.activeTool == MarkupTool.TEXT_BOX
                 LiquidGlassPill(darkTheme = darkTheme, height = pillH, horizontalPadding = 4.dp) {
                     LiquidGlassSegmentButton(
@@ -514,26 +521,26 @@ fun PreviewTopToolbar(
                     ) {
                         AppleMenuItem(
                             leadingIcon = { AppleIcon(SfSymbols.InspectorI, null, tint = primaryText, modifier = Modifier.size(19.5.dp)) },
-                            text = "通用检查器与外观",
+                            text = s.inspectorAndAppearance,
                             darkTheme = darkTheme,
                             onClick = { showPortraitMoreMenu = false; onOpenInspector() }
                         )
                         AppleMenuItem(
                             leadingIcon = { AppleIcon(SfSymbols.RotateLeft, null, tint = primaryText, modifier = Modifier.size(19.5.dp)) },
-                            text = "向左旋转当前页",
+                            text = s.rotatePageLeft,
                             darkTheme = darkTheme,
                             onClick = { showPortraitMoreMenu = false; onRotateLeft() }
                         )
                         AppleHairlineDivider(darkTheme, modifier = Modifier.padding(vertical = 3.dp))
                         AppleMenuItem(
-                            text = "适合宽度",
+                            text = s.fitToWidth,
                             checked = state.fitWidthMode,
                             reserveCheckSlot = true,
                             darkTheme = darkTheme,
                             onClick = { showPortraitMoreMenu = false; onToggleFitWidth() }
                         )
                         AppleMenuItem(
-                            text = "实际大小 (100%)",
+                            text = s.actualSize,
                             checked = !state.fitWidthMode && abs(state.zoomScale - 1f) <= 0.02f,
                             reserveCheckSlot = true,
                             darkTheme = darkTheme,
@@ -542,7 +549,7 @@ fun PreviewTopToolbar(
                         AppleHairlineDivider(darkTheme, modifier = Modifier.padding(vertical = 3.dp))
                         PdfViewMode.entries.forEach { mode ->
                             AppleMenuItem(
-                                text = mode.label,
+                                text = s.viewModeLabel(mode.name),
                                 checked = state.viewMode == mode,
                                 reserveCheckSlot = true,
                                 darkTheme = darkTheme,
@@ -598,6 +605,7 @@ private fun HighlightSplitPill(
     onToggleHighlightTool: () -> Unit,
     onSelectHighlight: (HighlightColorOption, PdfAnnotationType) -> Unit
 ) {
+    val s = appStrings()
     Box {
         LiquidGlassPill(darkTheme = darkTheme, height = height, horizontalPadding = 3.dp) {
             LiquidGlassSegmentButton(
@@ -608,7 +616,7 @@ private fun HighlightSplitPill(
             ) {
                 AppleIcon(
                     drawableRes = SfSymbols.Highlighter,
-                    contentDescription = "高亮",
+                    contentDescription = s.highlight,
                     tint = if (state.activeTool == MarkupTool.HIGHLIGHT) PreviewColors.AppleBlue else primaryText,
                     modifier = Modifier.size(28.dp)
                 )
@@ -620,14 +628,14 @@ private fun HighlightSplitPill(
                 horizontalPadding = 5.dp
             ) {
                 // Bold confident chevron matching mac_ref_right 1:1
-                AppleIcon(SfSymbols.ChevronDown, "高亮样式", tint = primaryText, modifier = Modifier.size(21.dp))
+                AppleIcon(SfSymbols.ChevronDown, s.highlight, tint = primaryText, modifier = Modifier.size(21.dp))
             }
         }
         PreviewDropdownMenu(
             expanded = expanded,
             onDismissRequest = { onExpandChange(false) },
             darkTheme = darkTheme,
-            alignment = Alignment.TopEnd,
+            alignment = Alignment.TopCenter,
             yOffsetDp = height + 6.dp
         ) {
             HighlightColorOption.entries.forEach { opt ->
@@ -640,7 +648,7 @@ private fun HighlightSplitPill(
                                 .background(opt.composeColor.copy(alpha = 1f))
                         )
                     },
-                    text = "${opt.label}高亮",
+                    text = if (s.isEn) s.highlightColorName(opt.label) else "${opt.label}高亮",
                     fontWeight = if (state.highlightColor == opt) FontWeight.SemiBold else FontWeight.Normal,
                     darkTheme = darkTheme,
                     onClick = {
@@ -652,13 +660,13 @@ private fun HighlightSplitPill(
             AppleHairlineDivider(darkTheme, modifier = Modifier.padding(vertical = 3.dp))
             AppleMenuItem(
                 leadingIcon = { AppleIcon(SfSymbols.Underline, null, tint = primaryText, modifier = Modifier.size(17.dp)) },
-                text = "下划线",
+                text = s.underline,
                 darkTheme = darkTheme,
                 onClick = { onSelectHighlight(state.highlightColor, PdfAnnotationType.UNDERLINE); onExpandChange(false) }
             )
             AppleMenuItem(
                 leadingIcon = { AppleIcon(SfSymbols.Strikethrough, null, tint = primaryText, modifier = Modifier.size(17.dp)) },
-                text = "删除线",
+                text = s.strikethrough,
                 darkTheme = darkTheme,
                 onClick = { onSelectHighlight(state.highlightColor, PdfAnnotationType.STRIKEOUT); onExpandChange(false) }
             )
@@ -679,6 +687,7 @@ private fun SearchGlassPill(
     onSearchNext: () -> Unit,
     onSearchPrev: () -> Unit
 ) {
+    val s = appStrings()
     val focusManager = LocalFocusManager.current
     LiquidGlassPill(
         modifier = modifier,
@@ -686,11 +695,11 @@ private fun SearchGlassPill(
         height = height,
         horizontalPadding = 12.dp
     ) {
-        AppleIcon(SfSymbols.SearchWithChevron, "搜索", tint = if (darkTheme) secondaryText else Color(0xFF7D7D82), modifier = Modifier.size(width = 28.dp, height = 23.dp))
+        AppleIcon(SfSymbols.SearchWithChevron, s.search, tint = if (darkTheme) secondaryText else Color(0xFF7D7D82), modifier = Modifier.size(width = 28.dp, height = 23.dp))
         Spacer(Modifier.width(4.dp))
         Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
             if (state.searchQuery.isEmpty()) {
-                AppleText("搜索", color = if (darkTheme) secondaryText else Color(0xFF8E8E93), fontSize = 13.sp)
+                AppleText(s.search, color = if (darkTheme) secondaryText else Color(0xFF8E8E93), fontSize = 13.sp)
             }
             BasicTextField(
                 value = state.searchQuery,

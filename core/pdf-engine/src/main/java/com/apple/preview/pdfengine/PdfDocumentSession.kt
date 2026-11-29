@@ -184,6 +184,11 @@ class PdfDocumentSession private constructor(
         PdfiumNative.nativeGetCharIndexAtPos(docPtr, pageIndex, normX, normY, 0.055f, 0.045f)
     }
 
+    suspend fun getPageText(pageIndex: Int): String = withContext(dispatcher) {
+        if (closed.get() || pageIndex !in 0 until pageCount) return@withContext ""
+        PdfiumNative.nativeGetPageText(docPtr, pageIndex)
+    }
+
     suspend fun getTextSelection(pageIndex: Int, startIdx: Int, endIdx: Int): TextSelectionResult? =
         withContext(dispatcher) {
             if (closed.get() || startIdx < 0 || endIdx < 0) return@withContext null
@@ -201,10 +206,15 @@ class PdfDocumentSession private constructor(
         val total = pageCount
         for (p in 0 until total) {
             if (closed.get()) break
-            val hits = searchSinglePage(p, query, matchCase)
+            // Acquire single-threaded native dispatcher per page so high-priority renderPage()
+            // calls can interleave immediately with <2ms latency instead of starving behind 700 pages!
+            val hits = withContext(dispatcher) {
+                if (closed.get()) emptyList() else searchSinglePage(p, query, matchCase)
+            }
             if (hits.isNotEmpty()) emit(hits)
+            kotlinx.coroutines.yield()
         }
-    }.flowOn(dispatcher)
+    }.flowOn(Dispatchers.Default)
 
     private fun searchSinglePage(pageIndex: Int, query: String, matchCase: Boolean): List<PdfSearchResult> {
         val raw = PdfiumNative.nativeSearchPage(docPtr, pageIndex, query, matchCase) ?: return emptyList()
@@ -306,9 +316,76 @@ class PdfDocumentSession private constructor(
         ok
     }
 
+    suspend fun moveResizeAnnotation(pageIndex: Int, annotIndex: Int, rect: NormalizedRect): Boolean =
+        withContext(dispatcher) {
+            if (closed.get() || pageIndex !in 0 until pageCount || annotIndex < 0) return@withContext false
+            val ok = PdfiumNative.nativeMoveResizeAnnotation(
+                docPtr, pageIndex, annotIndex, rect.left, rect.top, rect.right, rect.bottom
+            )
+            if (ok) invalidatePageCaches(pageIndex)
+            ok
+        }
+
+    suspend fun updateAnnotationContents(pageIndex: Int, annotIndex: Int, contents: String): Boolean =
+        withContext(dispatcher) {
+            if (closed.get() || pageIndex !in 0 until pageCount || annotIndex < 0) return@withContext false
+            val ok = PdfiumNative.nativeUpdateAnnotationContents(docPtr, pageIndex, annotIndex, contents)
+            if (ok) invalidatePageCaches(pageIndex)
+            ok
+        }
+
+    suspend fun restyleAnnotation(
+        pageIndex: Int,
+        annotIndex: Int,
+        colorArgb: Int,
+        strokeWidthPt: Float = -1f
+    ): Boolean = withContext(dispatcher) {
+        if (closed.get() || pageIndex !in 0 until pageCount || annotIndex < 0) return@withContext false
+        val ok = PdfiumNative.nativeRestyleAnnotation(
+            docPtr, pageIndex, annotIndex,
+            (colorArgb shr 16) and 0xFF, (colorArgb shr 8) and 0xFF, colorArgb and 0xFF, (colorArgb ushr 24) and 0xFF,
+            strokeWidthPt
+        )
+        if (ok) invalidatePageCaches(pageIndex)
+        ok
+    }
+
+    suspend fun duplicateAnnotation(
+        pageIndex: Int,
+        annotIndex: Int,
+        dxNorm: Float = 0.025f,
+        dyNorm: Float = 0.025f,
+        fallbackColorArgb: Int = 0xFFE53935.toInt()
+    ): Boolean = withContext(dispatcher) {
+        if (closed.get() || pageIndex !in 0 until pageCount || annotIndex < 0) return@withContext false
+        val ok = PdfiumNative.nativeDuplicateAnnotation(
+            docPtr, pageIndex, annotIndex, dxNorm, dyNorm,
+            (fallbackColorArgb shr 16) and 0xFF,
+            (fallbackColorArgb shr 8) and 0xFF,
+            fallbackColorArgb and 0xFF,
+            (fallbackColorArgb ushr 24) and 0xFF
+        )
+        if (ok) invalidatePageCaches(pageIndex)
+        ok
+    }
+
     suspend fun removeAnnotation(pageIndex: Int, annotIndex: Int): Boolean = withContext(dispatcher) {
         if (closed.get() || pageIndex !in 0 until pageCount || annotIndex < 0) return@withContext false
         val ok = PdfiumNative.nativeRemoveAnnotation(docPtr, pageIndex, annotIndex)
+        if (ok) invalidatePageCaches(pageIndex)
+        ok
+    }
+
+    suspend fun cropPage(pageIndex: Int, rect: NormalizedRect): Boolean = withContext(dispatcher) {
+        if (closed.get()) return@withContext false
+        val ok = PdfiumNative.nativeCropPage(docPtr, pageIndex, rect.left, rect.top, rect.right, rect.bottom)
+        if (ok) invalidatePageCaches(pageIndex)
+        ok
+    }
+
+    suspend fun resetCropPage(pageIndex: Int): Boolean = withContext(dispatcher) {
+        if (closed.get()) return@withContext false
+        val ok = PdfiumNative.nativeResetCropPage(docPtr, pageIndex)
         if (ok) invalidatePageCaches(pageIndex)
         ok
     }

@@ -22,26 +22,36 @@ import java.util.concurrent.ConcurrentHashMap
 object AppleTypography {
     private val cache = ConcurrentHashMap<Int, FontFamily>()
 
-    fun fontFamilyFor(context: Context, weight: FontWeight): FontFamily {
+    fun fontFamilyFor(context: Context, weight: FontWeight, isDisplay: Boolean = false): FontFamily {
         val bucket = when {
             weight >= FontWeight.Bold -> 700
             weight >= FontWeight.SemiBold -> 600
             weight >= FontWeight.Medium -> 500
             else -> 400
         }
-        return cache.getOrPut(bucket) {
-            buildAppleFontFamily(context.applicationContext, bucket)
+        val key = bucket * 10 + if (isDisplay) 1 else 0
+        return cache.getOrPut(key) {
+            buildAppleFontFamily(context.applicationContext, bucket, isDisplay)
         }
     }
 
-    private fun buildAppleFontFamily(context: Context, weightBucket: Int): FontFamily {
+    private fun buildAppleFontFamily(context: Context, weightBucket: Int, isDisplay: Boolean): FontFamily {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             return runCatching {
                 val res = context.resources
+                // Exact Apple SFNS.ttf fvar named instance weights + optical size:
+                // opsz=17 selects SF Pro Text (open, balanced UI proportions); opsz=28 selects SF Pro Display (>=20sp).
+                val sfWght = when (weightBucket) {
+                    700 -> 700
+                    600 -> 590
+                    500 -> 510
+                    else -> 400
+                }
+                val sfOpsz = if (isDisplay) 28 else 17
                 val sfFont = PlatformFont.Builder(res, R.font.sf_pro)
                     .setWeight(weightBucket)
                     .setSlant(FontStyle.FONT_SLANT_UPRIGHT)
-                    .setFontVariationSettings("'wght' $weightBucket")
+                    .setFontVariationSettings("'wght' $sfWght, 'opsz' $sfOpsz, 'wdth' 100")
                     .build()
                 val sfFamily = PlatformFontFamily.Builder(sfFont).build()
 
@@ -70,7 +80,7 @@ object AppleTypography {
 }
 
 @Composable
-fun rememberAppleFontFamily(weight: FontWeight = FontWeight.Normal): FontFamily {
+fun rememberAppleFontFamily(weight: FontWeight = FontWeight.Normal, isDisplay: Boolean = false): FontFamily {
     val ctx = LocalContext.current
-    return remember(weight) { AppleTypography.fontFamilyFor(ctx, weight) }
+    return remember(weight, isDisplay) { AppleTypography.fontFamilyFor(ctx, weight, isDisplay) }
 }

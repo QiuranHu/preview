@@ -67,6 +67,8 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.offset
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
@@ -90,6 +92,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.apple.preview.android.settings.appStrings
 import com.apple.preview.liquidglass.LiquidGlassCircleButton
 import com.apple.preview.liquidglass.LiquidGlassPill
 import com.apple.preview.liquidglass.LiquidGlassPillDivider
@@ -116,6 +119,7 @@ fun PdfCanvasViewport(
     onFitWidthScaleResolved: (Float) -> Unit = {},
     onJumpToPage: (Int) -> Unit,
     onSelectWordAt: (Int, Float, Float) -> Unit,
+    onUpdateSelectionHandle: (Int, Boolean, Float, Float) -> Unit = { _, _, _, _ -> },
     onSelectRange: (Int, Float, Float, Float, Float) -> Unit,
     onClearSelection: () -> Unit,
     onApplyMarkup: (PdfAnnotationType, Int) -> Unit,
@@ -123,6 +127,9 @@ fun PdfCanvasViewport(
     onCommitShape: (Int, PdfAnnotationType, NormalizedRect) -> Unit,
     onRequestPointText: (Int, Float, Float, Boolean) -> Unit,
     onStampSignature: (Int, Float, Float) -> Unit,
+    onSelectAnnotation: (com.apple.preview.pdfengine.PdfAnnotationInfo?) -> Unit = {},
+    onMoveResizeAnnotation: (Int, Int, NormalizedRect) -> Unit = { _, _, _ -> },
+    onCropSelectionChanged: (Int, NormalizedRect?) -> Unit = { _, _ -> },
     onToggleChrome: () -> Unit = {},
     onCanvasInteract: () -> Unit = {},
     modifier: Modifier = Modifier
@@ -281,15 +288,13 @@ fun PdfCanvasViewport(
                 // Fit-to-Width dynamically resolves exact scale that hugs viewport width with zero horizontal overflow
                 val fitWidthScale = ((viewportWidthDp - 16.dp) / basePageWidth).coerceIn(0.8f, 3.0f)
                 LaunchedEffect(state.fitWidthMode, fitWidthScale) {
+                    onFitWidthScaleResolved(fitWidthScale)
                     if (state.fitWidthMode) {
                         panOffsetX = 0f
-                        onFitWidthScaleResolved(fitWidthScale)
                     }
                 }
-                val effectiveSmoothZoom = if (state.fitWidthMode) fitWidthScale else smoothZoom
-                val effectiveSettledZoom = if (state.fitWidthMode) fitWidthScale else settledZoom
-                val scaledWidth = (basePageWidth * effectiveSmoothZoom).coerceAtMost(viewportWidthDp * 3.5f)
-                val settledWidth = (basePageWidth * effectiveSettledZoom).coerceAtMost(viewportWidthDp * 3.5f)
+                val scaledWidth = (basePageWidth * smoothZoom).coerceAtMost(viewportWidthDp * 3.5f)
+                val settledWidth = (basePageWidth * settledZoom).coerceAtMost(viewportWidthDp * 3.5f)
                 val renderPx = with(density) { settledWidth.toPx().toInt().coerceIn(520, 2000) }
                 val maxPanPx = if (state.fitWidthMode) 0f else with(density) { ((scaledWidth - viewportWidthDp).toPx() / 2f).coerceAtLeast(0f) }
                 val clampedPanX = panOffsetX.coerceIn(-maxPanPx, maxPanPx)
@@ -298,9 +303,10 @@ fun PdfCanvasViewport(
                     if (panOffsetX != clampedPanX) panOffsetX = clampedPanX
                 }
 
+                var overlayDragging by remember { mutableStateOf(false) }
                 LazyColumn(
                     state = listState,
-                    userScrollEnabled = state.activeTool == MarkupTool.NONE,
+                    userScrollEnabled = state.activeTool == MarkupTool.NONE && !overlayDragging,
                     modifier = Modifier.fillMaxSize().clipToBounds(),
                     contentPadding = PaddingValues(top = topPadding + 4.dp, bottom = 84.dp),
                     verticalArrangement = Arrangement.spacedBy(14.dp),
@@ -334,12 +340,17 @@ fun PdfCanvasViewport(
                                     }
                                 },
                                 onSelectWordAt = onSelectWordAt,
+                                onUpdateSelectionHandle = onUpdateSelectionHandle,
+                                onOverlayDraggingChanged = { overlayDragging = it },
                                 onSelectRange = onSelectRange,
                                 onClearSelection = onClearSelection,
                                 onCommitFreehand = onCommitFreehand,
                                 onCommitShape = onCommitShape,
                                 onRequestPointText = onRequestPointText,
-                                onStampSignature = onStampSignature
+                                onStampSignature = onStampSignature,
+                                onSelectAnnotation = onSelectAnnotation,
+                                onMoveResizeAnnotation = onMoveResizeAnnotation,
+                                onCropSelectionChanged = onCropSelectionChanged
                             )
                         }
                     }
@@ -348,20 +359,29 @@ fun PdfCanvasViewport(
 
             PdfViewMode.TWO_PAGE -> {
                 val spreadCount = (state.pageCount + 1) / 2
-                val singleW = ((viewportWidthDp - 44.dp) / 2f).coerceAtMost(540.dp) * smoothZoom
-                val settledSingleW = ((viewportWidthDp - 44.dp) / 2f).coerceAtMost(540.dp) * settledZoom
+                val baseSingleW = ((viewportWidthDp - 36.dp) / 2f).coerceAtMost(540.dp)
+                val twoPageFitScale = (((viewportWidthDp - 26.dp) / 2f) / baseSingleW).coerceIn(0.8f, 2.0f)
+                LaunchedEffect(state.fitWidthMode, twoPageFitScale) {
+                    onFitWidthScaleResolved(twoPageFitScale)
+                    if (state.fitWidthMode) {
+                        panOffsetX = 0f
+                    }
+                }
+                val singleW = baseSingleW * smoothZoom
+                val settledSingleW = baseSingleW * settledZoom
                 val renderPx = with(density) { settledSingleW.toPx().toInt().coerceIn(360, 1400) }
                 val totalSpreadW = singleW * 2f + 10.dp
-                val maxPanPx = with(density) { ((totalSpreadW - viewportWidthDp).toPx() / 2f).coerceAtLeast(0f) }
+                val maxPanPx = if (state.fitWidthMode) 0f else with(density) { ((totalSpreadW - viewportWidthDp).toPx() / 2f).coerceAtLeast(0f) }
                 val clampedPanX = panOffsetX.coerceIn(-maxPanPx, maxPanPx)
                 LaunchedEffect(maxPanPx) {
                     currentMaxPanPx = maxPanPx
                     if (panOffsetX != clampedPanX) panOffsetX = clampedPanX
                 }
 
+                var twoPageOverlayDragging by remember { mutableStateOf(false) }
                 LazyColumn(
                     state = listState,
-                    userScrollEnabled = state.activeTool == MarkupTool.NONE,
+                    userScrollEnabled = state.activeTool == MarkupTool.NONE && !twoPageOverlayDragging,
                     modifier = Modifier.fillMaxSize().clipToBounds(),
                     contentPadding = PaddingValues(top = topPadding + 4.dp, bottom = 48.dp),
                     verticalArrangement = Arrangement.spacedBy(14.dp),
@@ -394,12 +414,16 @@ fun PdfCanvasViewport(
                                     onTapEmpty = onToggleChrome,
                                     onTapLink = { if (it is PdfLinkTarget.InternalPage) onJumpToPage(it.pageIndex) },
                                     onSelectWordAt = onSelectWordAt,
+                                    onUpdateSelectionHandle = onUpdateSelectionHandle,
                                     onSelectRange = onSelectRange,
                                     onClearSelection = onClearSelection,
                                     onCommitFreehand = onCommitFreehand,
                                     onCommitShape = onCommitShape,
                                     onRequestPointText = onRequestPointText,
-                                    onStampSignature = onStampSignature
+                                    onStampSignature = onStampSignature,
+                                    onSelectAnnotation = onSelectAnnotation,
+                                    onMoveResizeAnnotation = onMoveResizeAnnotation,
+                                    onCropSelectionChanged = onCropSelectionChanged
                                 )
                                 if (rightPage < state.pageCount) {
                                     PdfInteractivePageCard(
@@ -421,7 +445,8 @@ fun PdfCanvasViewport(
                                         onCommitFreehand = onCommitFreehand,
                                         onCommitShape = onCommitShape,
                                         onRequestPointText = onRequestPointText,
-                                        onStampSignature = onStampSignature
+                                        onStampSignature = onStampSignature,
+                                        onSelectAnnotation = onSelectAnnotation
                                     )
                                 }
                             }
@@ -436,15 +461,13 @@ fun PdfCanvasViewport(
                 val fitBaseW = minOf((viewportWidthDp - 112.dp).coerceAtMost(760.dp), availH * pageAspect)
                 val singleFitWidthScale = ((viewportWidthDp - 16.dp) / fitBaseW).coerceIn(0.8f, 3.0f)
                 LaunchedEffect(state.fitWidthMode, singleFitWidthScale) {
+                    onFitWidthScaleResolved(singleFitWidthScale)
                     if (state.fitWidthMode) {
                         panOffsetX = 0f
-                        onFitWidthScaleResolved(singleFitWidthScale)
                     }
                 }
-                val effectiveSingleSmooth = if (state.fitWidthMode) singleFitWidthScale else smoothZoom
-                val effectiveSingleSettled = if (state.fitWidthMode) singleFitWidthScale else settledZoom
-                val singleW = fitBaseW * effectiveSingleSmooth
-                val settledSingleW = fitBaseW * effectiveSingleSettled
+                val singleW = fitBaseW * smoothZoom
+                val settledSingleW = fitBaseW * settledZoom
                 val renderPx = with(density) { settledSingleW.toPx().toInt().coerceIn(500, 1900) }
                 val maxPanPx = if (state.fitWidthMode) 0f else with(density) { ((singleW - viewportWidthDp).toPx() / 2f).coerceAtLeast(0f) }
                 val clampedPanX = panOffsetX.coerceIn(-maxPanPx, maxPanPx)
@@ -511,12 +534,16 @@ fun PdfCanvasViewport(
                                     onTapEmpty = onToggleChrome,
                                     onTapLink = { if (it is PdfLinkTarget.InternalPage) onJumpToPage(it.pageIndex) },
                                     onSelectWordAt = onSelectWordAt,
+                                    onUpdateSelectionHandle = onUpdateSelectionHandle,
                                     onSelectRange = onSelectRange,
                                     onClearSelection = onClearSelection,
                                     onCommitFreehand = onCommitFreehand,
                                     onCommitShape = onCommitShape,
                                     onRequestPointText = onRequestPointText,
-                                    onStampSignature = onStampSignature
+                                    onStampSignature = onStampSignature,
+                                    onSelectAnnotation = onSelectAnnotation,
+                                    onMoveResizeAnnotation = onMoveResizeAnnotation,
+                                    onCropSelectionChanged = onCropSelectionChanged
                                 )
                             }
                         }
@@ -589,18 +616,18 @@ fun PdfCanvasViewport(
             }
         }
 
-        // Floating Liquid Glass Zoom HUD Pill (pops cleanly on pinch / +/- and fades out smoothly)
+        // Floating Liquid Glass Zoom HUD Pill (steady target percentage, never ticks or grows width)
         AnimatedVisibility(
             visible = showZoomHud,
-            enter = scaleIn(initialScale = 0.88f, animationSpec = PreviewMotion.appleSpring()) + fadeIn(PreviewMotion.appleSpring()),
-            exit = scaleOut(targetScale = 0.92f, animationSpec = PreviewMotion.appleSpring()) + fadeOut(PreviewMotion.appleSpring()),
+            enter = fadeIn(PreviewMotion.appleSpring()),
+            exit = fadeOut(PreviewMotion.appleSpring()),
             modifier = Modifier
                 .align(Alignment.TopCenter)
                 .padding(top = topPadding + 14.dp)
         ) {
             LiquidGlassPill(darkTheme = darkTheme, height = 32.dp, horizontalPadding = 14.dp) {
                 AppleText(
-                    text = if (state.fitWidthMode) "适合宽度 · ${(smoothZoom * 100).toInt()}%" else "${(smoothZoom * 100).toInt()}%",
+                    text = "${(state.zoomScale * 100).toInt()}%",
                     color = if (darkTheme) Color.White else PreviewColors.TextPrimaryLight,
                     fontSize = 12.sp,
                     fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold,
@@ -622,25 +649,36 @@ private fun PdfInteractivePageCard(
     onTapEmpty: () -> Unit = {},
     onTapLink: (PdfLinkTarget) -> Unit,
     onSelectWordAt: (Int, Float, Float) -> Unit,
+    onUpdateSelectionHandle: (Int, Boolean, Float, Float) -> Unit = { _, _, _, _ -> },
+    onOverlayDraggingChanged: (Boolean) -> Unit = {},
     onSelectRange: (Int, Float, Float, Float, Float) -> Unit,
     onClearSelection: () -> Unit,
     onCommitFreehand: (Int, List<Pair<Float, Float>>, Boolean) -> Unit,
     onCommitShape: (Int, PdfAnnotationType, NormalizedRect) -> Unit,
     onRequestPointText: (Int, Float, Float, Boolean) -> Unit,
-    onStampSignature: (Int, Float, Float) -> Unit
+    onStampSignature: (Int, Float, Float) -> Unit,
+    onSelectAnnotation: (com.apple.preview.pdfengine.PdfAnnotationInfo?) -> Unit = {},
+    onMoveResizeAnnotation: (Int, Int, NormalizedRect) -> Unit = { _, _, _ -> },
+    onCropSelectionChanged: (Int, NormalizedRect?) -> Unit = { _, _ -> }
 ) {
     val scope = rememberCoroutineScope()
     val latestOnDoubleTapZoom by rememberUpdatedState(onDoubleTapZoom)
     val latestOnTapEmpty by rememberUpdatedState(onTapEmpty)
     val latestOnTapLink by rememberUpdatedState(onTapLink)
     val latestOnSelectWordAt by rememberUpdatedState(onSelectWordAt)
+    val latestOnUpdateSelectionHandle by rememberUpdatedState(onUpdateSelectionHandle)
+    val latestOnOverlayDraggingChanged by rememberUpdatedState(onOverlayDraggingChanged)
     val latestOnSelectRange by rememberUpdatedState(onSelectRange)
     val latestOnClearSelection by rememberUpdatedState(onClearSelection)
     val latestOnCommitFreehand by rememberUpdatedState(onCommitFreehand)
     val latestOnCommitShape by rememberUpdatedState(onCommitShape)
     val latestOnRequestPointText by rememberUpdatedState(onRequestPointText)
     val latestOnStampSignature by rememberUpdatedState(onStampSignature)
+    val latestOnSelectAnnotation by rememberUpdatedState(onSelectAnnotation)
+    val latestOnMoveResizeAnnotation by rememberUpdatedState(onMoveResizeAnnotation)
+    val latestOnCropSelectionChanged by rememberUpdatedState(onCropSelectionChanged)
     val hasActiveSelection by rememberUpdatedState(state.textSelection != null)
+    val hasSelectedAnnot by rememberUpdatedState(state.selectedAnnotation != null)
 
     var pageSize by remember(session, pageIndex) { mutableStateOf(PageSize(595f, 842f)) }
     LaunchedEffect(session, pageIndex, state.revision) {
@@ -661,6 +699,9 @@ private fun PdfInteractivePageCard(
     val liveStroke = remember { mutableStateListOf<Pair<Float, Float>>() }
     var dragStart by remember { mutableStateOf<Pair<Float, Float>?>(null) }
     var dragEnd by remember { mutableStateOf<Pair<Float, Float>?>(null) }
+    var liveAnnotRect by remember(state.selectedAnnotation?.pageIndex, state.selectedAnnotation?.annotIndex, state.revision) {
+        mutableStateOf<NormalizedRect?>(null)
+    }
 
     val pageSearchHits = remember(state.searchResults, pageIndex) {
         state.searchResults.mapIndexedNotNull { idx, hit ->
@@ -714,15 +755,31 @@ private fun PdfInteractivePageCard(
                             MarkupTool.SIGNATURE -> latestOnStampSignature(pageIndex, nx, ny)
                             MarkupTool.NONE -> {
                                 val hadSelection = hasActiveSelection
+                                val hadAnnot = hasSelectedAnnot
                                 latestOnClearSelection()
-                                scope.launch {
-                                    val link = session?.getLinkAt(pageIndex, nx, ny)
-                                    if (link != null) {
-                                        latestOnTapLink(link)
-                                    } else if (!hadSelection) {
-                                        latestOnTapEmpty()
+                                // Hit-test existing annotations on this page first (authentic Preview select-to-edit/delete!)
+                                val hitAnnot = pageAnnots.asReversed().firstOrNull { a ->
+                                    val pad = 0.018f
+                                    nx >= (a.rect.left - pad) && nx <= (a.rect.right + pad) &&
+                                        ny >= (a.rect.top - pad) && ny <= (a.rect.bottom + pad)
+                                }
+                                if (hitAnnot != null) {
+                                    latestOnSelectAnnotation(hitAnnot)
+                                } else {
+                                    latestOnSelectAnnotation(null)
+                                    scope.launch {
+                                        val link = session?.getLinkAt(pageIndex, nx, ny)
+                                        if (link != null) {
+                                            latestOnTapLink(link)
+                                        } else if (!hadSelection && !hadAnnot) {
+                                            latestOnTapEmpty()
+                                        }
                                     }
                                 }
+                            }
+                            MarkupTool.RECT_SELECT -> {
+                                // Tapping outside cancels an active crop selection cleanly (macOS Preview Esc/click-away behavior)
+                                latestOnCropSelectionChanged(pageIndex, null)
                             }
                             else -> Unit
                         }
@@ -732,23 +789,27 @@ private fun PdfInteractivePageCard(
             .pointerInput(pageIndex, state.activeTool) {
                 val isDrawTool = state.activeTool in setOf(
                     MarkupTool.PEN, MarkupTool.SKETCH, MarkupTool.RECTANGLE,
-                    MarkupTool.CIRCLE, MarkupTool.LINE, MarkupTool.HIGHLIGHT
+                    MarkupTool.CIRCLE, MarkupTool.LINE, MarkupTool.HIGHLIGHT, MarkupTool.RECT_SELECT
                 )
                 if (isDrawTool) {
                     detectDragGestures(
                         onDragStart = { pos ->
-                            val nx = (pos.x / size.width).coerceIn(0f, 1f)
-                            val ny = (pos.y / size.height).coerceIn(0f, 1f)
+                            val rawNx = pos.x / size.width
+                            val rawNy = pos.y / size.height
+                            val nx = rawNx.coerceIn(0f, 1f)
+                            val ny = rawNy.coerceIn(0f, 1f)
                             liveStroke.clear()
-                            liveStroke.add(nx to ny)
+                            liveStroke.add(rawNx to rawNy)
                             dragStart = nx to ny
                             dragEnd = nx to ny
                         },
                         onDrag = { change, _ ->
                             change.consume()
-                            val nx = (change.position.x / size.width).coerceIn(0f, 1f)
-                            val ny = (change.position.y / size.height).coerceIn(0f, 1f)
-                            liveStroke.add(nx to ny)
+                            val rawNx = change.position.x / size.width
+                            val rawNy = change.position.y / size.height
+                            val nx = rawNx.coerceIn(0f, 1f)
+                            val ny = rawNy.coerceIn(0f, 1f)
+                            liveStroke.add(rawNx to rawNy)
                             dragEnd = nx to ny
                         },
                         onDragEnd = {
@@ -759,6 +820,17 @@ private fun PdfInteractivePageCard(
                                 MarkupTool.SKETCH -> latestOnCommitFreehand(pageIndex, liveStroke.toList(), true)
                                 MarkupTool.HIGHLIGHT -> if (s != null && e != null) {
                                     latestOnSelectRange(pageIndex, s.first, s.second, e.first, e.second)
+                                }
+                                MarkupTool.RECT_SELECT -> if (s != null && e != null) {
+                                    val r = NormalizedRect(
+                                        left = minOf(s.first, e.first),
+                                        top = minOf(s.second, e.second),
+                                        right = maxOf(s.first, e.first),
+                                        bottom = maxOf(s.second, e.second)
+                                    )
+                                    if (r.width > 0.04f && r.height > 0.04f) {
+                                        latestOnCropSelectionChanged(pageIndex, r)
+                                    }
                                 }
                                 MarkupTool.RECTANGLE, MarkupTool.CIRCLE, MarkupTool.LINE -> if (s != null && e != null) {
                                     val rect = if (state.activeTool == MarkupTool.LINE) {
@@ -797,57 +869,108 @@ private fun PdfInteractivePageCard(
             Image(
                 bitmap = pageBitmap!!.asImageBitmap(),
                 contentDescription = "第 ${pageIndex + 1} 页",
-                contentScale = ContentScale.FillBounds,
+                contentScale = ContentScale.Fit,
                 modifier = Modifier.fillMaxSize()
             )
         }
 
         // Vector overlay: Search highlights + Text selection rects + Live Ink/Shape preview
         Canvas(modifier = Modifier.fillMaxSize()) {
-            // 1. Search hit yellow highlights (Preview-style)
+            // 1. Search hit yellow highlights (merged per-line macOS Preview rounded capsule, zero char-grid lines!)
             pageSearchHits.forEach { (globalIdx, hit) ->
                 val isActive = globalIdx == state.activeSearchIndex
                 val fill = if (isActive) Color(0xAAFFDC00) else Color(0x55FFE666)
-                hit.rects.forEach { r ->
-                    drawRect(
-                        color = fill,
-                        topLeft = Offset(r.left * size.width, r.top * size.height),
-                        size = Size(r.width * size.width, r.height * size.height)
-                    )
+                val merged = mergeLineRects(hit.rects)
+                val cr = androidx.compose.ui.geometry.CornerRadius(3.dp.toPx(), 3.dp.toPx())
+                merged.forEach { r ->
+                    val padX = 1.5.dp.toPx()
+                    val padY = 1.dp.toPx()
+                    val tl = Offset((r.left * size.width - padX).coerceAtLeast(0f), (r.top * size.height - padY).coerceAtLeast(0f))
+                    val sz = Size(r.width * size.width + padX * 2f, r.height * size.height + padY * 2f)
+                    drawRoundRect(color = fill, topLeft = tl, size = sz, cornerRadius = cr)
                     if (isActive) {
-                        drawRect(
+                        drawRoundRect(
                             color = Color(0xFFE6A200),
-                            topLeft = Offset(r.left * size.width, r.top * size.height),
-                            size = Size(r.width * size.width, r.height * size.height),
-                            style = Stroke(width = 2f)
+                            topLeft = tl,
+                            size = sz,
+                            cornerRadius = cr,
+                            style = Stroke(width = 1.5.dp.toPx())
                         )
                     }
                 }
             }
 
-            // 2. Text selection translucent Apple Blue rects
+            // 2. Text selection translucent Apple Blue rects (merged per line so zero alpha seams!) + lollipop stems
             val sel = state.textSelection
-            if (sel != null && sel.pageIndex == pageIndex) {
-                sel.rects.forEach { r ->
+            if (sel != null && sel.pageIndex == pageIndex && sel.rects.isNotEmpty()) {
+                val mergedSel = mergeLineRects(sel.rects)
+                mergedSel.forEach { r ->
                     drawRect(
-                        color = PreviewColors.AppleBlue.copy(alpha = 0.28f),
+                        color = PreviewColors.AppleBlue.copy(alpha = 0.26f),
                         topLeft = Offset(r.left * size.width, r.top * size.height),
                         size = Size(r.width * size.width, r.height * size.height)
                     )
                 }
+                val firstR = mergedSel.first()
+                val lastR = mergedSel.last()
+                val stemW = 2.dp.toPx()
+                val knobR = 5.dp.toPx()
+                // Start handle: left vertical stem + top lollipop circle
+                val sx = firstR.left * size.width
+                val syTop = firstR.top * size.height
+                val syBot = firstR.bottom * size.height
+                drawLine(PreviewColors.AppleBlue, Offset(sx, syTop), Offset(sx, syBot), strokeWidth = stemW)
+                drawCircle(PreviewColors.AppleBlue, radius = knobR, center = Offset(sx, syTop - knobR * 0.7f))
+                // End handle: right vertical stem + bottom lollipop circle
+                val ex = lastR.right * size.width
+                val eyTop = lastR.top * size.height
+                val eyBot = lastR.bottom * size.height
+                drawLine(PreviewColors.AppleBlue, Offset(ex, eyTop), Offset(ex, eyBot), strokeWidth = stemW)
+                drawCircle(PreviewColors.AppleBlue, radius = knobR, center = Offset(ex, eyBot + knobR * 0.7f))
             }
 
-            // 3. Live drawing preview
+            // 2b. Selected annotation crisp Preview blue bounding box with 4 corner handles (live during move/resize!)
+            val selAnnot = state.selectedAnnotation
+            if (selAnnot != null && selAnnot.pageIndex == pageIndex) {
+                val r = liveAnnotRect ?: selAnnot.rect
+                val al = r.left * size.width
+                val at = r.top * size.height
+                val aw = (r.width * size.width).coerceAtLeast(18f)
+                val ah = (r.height * size.height).coerceAtLeast(18f)
+                drawRect(
+                    color = PreviewColors.AppleBlue.copy(alpha = if (liveAnnotRect != null) 0.08f else 0f),
+                    topLeft = Offset(al, at),
+                    size = Size(aw, ah)
+                )
+                drawRect(
+                    color = PreviewColors.AppleBlue,
+                    topLeft = Offset(al, at),
+                    size = Size(aw, ah),
+                    style = Stroke(width = 2.2f)
+                )
+                val handleR = 5.5f
+                listOf(
+                    Offset(al, at),
+                    Offset(al + aw, at),
+                    Offset(al, at + ah),
+                    Offset(al + aw, at + ah)
+                ).forEach { pt ->
+                    drawCircle(color = Color.White, radius = handleR, center = pt)
+                    drawCircle(color = PreviewColors.AppleBlue, radius = handleR, center = pt, style = Stroke(width = 2f))
+                }
+            }
+
+            // 3. Live drawing preview (strictly clipped to [0, 1] page bounds + silky quadratic Bezier smoothing!)
             val strokeColor = Color(state.strokeColorArgb)
             val strokePx = state.strokeWidthPt * 2.2f
             if ((state.activeTool == MarkupTool.PEN || state.activeTool == MarkupTool.SKETCH) && liveStroke.size >= 2) {
-                val path = Path().apply {
-                    moveTo(liveStroke[0].first * size.width, liveStroke[0].second * size.height)
-                    for (i in 1 until liveStroke.size) {
-                        lineTo(liveStroke[i].first * size.width, liveStroke[i].second * size.height)
+                val clippedSegments = clipPolylineToUnitPage(liveStroke)
+                clippedSegments.forEach { seg ->
+                    if (seg.size >= 2) {
+                        val path = buildSmoothStrokePath(seg, size.width, size.height)
+                        drawPath(path, strokeColor, style = Stroke(width = strokePx, cap = StrokeCap.Round, join = StrokeJoin.Round))
                     }
                 }
-                drawPath(path, strokeColor, style = Stroke(width = strokePx, cap = StrokeCap.Round, join = StrokeJoin.Round))
             } else if (dragStart != null && dragEnd != null) {
                 val s = dragStart!!
                 val e = dragEnd!!
@@ -864,7 +987,245 @@ private fun PdfInteractivePageCard(
                         cap = StrokeCap.Round
                     )
                     MarkupTool.HIGHLIGHT -> drawRect(state.highlightColor.composeColor, tl, sz)
+                    MarkupTool.RECT_SELECT -> {
+                        drawRect(PreviewColors.AppleBlue.copy(alpha = 0.12f), tl, sz)
+                        drawRect(
+                            color = PreviewColors.AppleBlue,
+                            topLeft = tl,
+                            size = sz,
+                            style = Stroke(
+                                width = 2f,
+                                pathEffect = androidx.compose.ui.graphics.PathEffect.dashPathEffect(floatArrayOf(12f, 8f), 0f)
+                            )
+                        )
+                    }
                     else -> Unit
+                }
+            }
+
+            // 4. Persistent macOS Preview Rectangular Crop Marquee when user releases drag
+            val cropSel = state.cropSelection
+            if (cropSel != null && cropSel.first == pageIndex) {
+                val cr = cropSel.second
+                val cl = cr.left * size.width
+                val ct = cr.top * size.height
+                val cw = cr.width * size.width
+                val ch = cr.height * size.height
+                val dim = Color(0x55000000)
+                drawRect(dim, Offset(0f, 0f), Size(size.width, ct))
+                drawRect(dim, Offset(0f, ct + ch), Size(size.width, (size.height - ct - ch).coerceAtLeast(0f)))
+                drawRect(dim, Offset(0f, ct), Size(cl, ch))
+                drawRect(dim, Offset(cl + cw, ct), Size((size.width - cl - cw).coerceAtLeast(0f), ch))
+                drawRect(
+                    color = Color.White,
+                    topLeft = Offset(cl, ct),
+                    size = Size(cw, ch),
+                    style = Stroke(width = 2.5f)
+                )
+                drawRect(
+                    color = PreviewColors.AppleBlue,
+                    topLeft = Offset(cl, ct),
+                    size = Size(cw, ch),
+                    style = Stroke(
+                        width = 2f,
+                        pathEffect = androidx.compose.ui.graphics.PathEffect.dashPathEffect(floatArrayOf(12f, 8f), 0f)
+                    )
+                )
+            }
+        }
+
+        // Interactive draggable Apple Blue Text Selection Handles (start & end)
+        val activeSel = state.textSelection
+        if (activeSel != null && activeSel.pageIndex == pageIndex && activeSel.rects.isNotEmpty()) {
+            val firstR = activeSel.rects.first()
+            val lastR = activeSel.rects.last()
+            val latestFirstR by rememberUpdatedState(firstR)
+            val latestLastR by rememberUpdatedState(lastR)
+            BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+                val cardW = maxWidth
+                val cardH = maxHeight
+                val densityLocal = LocalDensity.current
+                val cardWPx = with(densityLocal) { cardW.toPx().coerceAtLeast(1f) }
+                val cardHPx = with(densityLocal) { cardH.toPx().coerceAtLeast(1f) }
+                val hitSize = 38.dp
+                val halfHit = hitSize / 2
+
+                // Start handle touch target
+                Box(
+                    modifier = Modifier
+                        .offset(
+                            x = (cardW * firstR.left - halfHit).coerceIn(0.dp, (cardW - hitSize).coerceAtLeast(0.dp)),
+                            y = (cardH * firstR.top - halfHit - 4.dp).coerceIn(0.dp, (cardH - hitSize).coerceAtLeast(0.dp))
+                        )
+                        .size(hitSize)
+                        .pointerInput(pageIndex, "start_handle") {
+                            var dragX = 0f
+                            var dragY = 0f
+                            detectDragGestures(
+                                onDragStart = {
+                                    dragX = latestFirstR.left * cardWPx
+                                    dragY = ((latestFirstR.top + latestFirstR.bottom) * 0.5f) * cardHPx
+                                    latestOnOverlayDraggingChanged(true)
+                                },
+                                onDrag = { change, amount ->
+                                    change.consume()
+                                    dragX = (dragX + amount.x).coerceIn(0f, cardWPx)
+                                    dragY = (dragY + amount.y).coerceIn(0f, cardHPx)
+                                    latestOnUpdateSelectionHandle(pageIndex, true, dragX / cardWPx, dragY / cardHPx)
+                                },
+                                onDragEnd = { latestOnOverlayDraggingChanged(false) },
+                                onDragCancel = { latestOnOverlayDraggingChanged(false) }
+                            )
+                        }
+                )
+
+                // End handle touch target
+                Box(
+                    modifier = Modifier
+                        .offset(
+                            x = (cardW * lastR.right - halfHit).coerceIn(0.dp, (cardW - hitSize).coerceAtLeast(0.dp)),
+                            y = (cardH * lastR.bottom - halfHit + 4.dp).coerceIn(0.dp, (cardH - hitSize).coerceAtLeast(0.dp))
+                        )
+                        .size(hitSize)
+                        .pointerInput(pageIndex, "end_handle") {
+                            var dragX = 0f
+                            var dragY = 0f
+                            detectDragGestures(
+                                onDragStart = {
+                                    dragX = latestLastR.right * cardWPx
+                                    dragY = ((latestLastR.top + latestLastR.bottom) * 0.5f) * cardHPx
+                                    latestOnOverlayDraggingChanged(true)
+                                },
+                                onDrag = { change, amount ->
+                                    change.consume()
+                                    dragX = (dragX + amount.x).coerceIn(0f, cardWPx)
+                                    dragY = (dragY + amount.y).coerceIn(0f, cardHPx)
+                                    latestOnUpdateSelectionHandle(pageIndex, false, dragX / cardWPx, dragY / cardHPx)
+                                },
+                                onDragEnd = { latestOnOverlayDraggingChanged(false) },
+                                onDragCancel = { latestOnOverlayDraggingChanged(false) }
+                            )
+                        }
+                )
+            }
+        }
+
+        // Interactive drag-to-move & 4-corner-handle resize overlay for selected movable annotations
+        val activeAnnot = state.selectedAnnotation
+        val isMovableAnnot = activeAnnot != null &&
+            activeAnnot.pageIndex == pageIndex &&
+            activeAnnot.type !in setOf(
+                PdfAnnotationType.HIGHLIGHT,
+                PdfAnnotationType.UNDERLINE,
+                PdfAnnotationType.STRIKEOUT
+            )
+        if (isMovableAnnot) {
+            val baseRect = liveAnnotRect ?: activeAnnot.rect
+            val latestBaseRect by rememberUpdatedState(baseRect)
+            BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+                val cardW = maxWidth
+                val cardH = maxHeight
+                val densityLocal = LocalDensity.current
+                val cardWPx = with(densityLocal) { cardW.toPx().coerceAtLeast(1f) }
+                val cardHPx = with(densityLocal) { cardH.toPx().coerceAtLeast(1f) }
+                val boxW = (cardW * baseRect.width).coerceAtLeast(28.dp)
+                val boxH = (cardH * baseRect.height).coerceAtLeast(28.dp)
+
+                // Body drag-to-move target
+                Box(
+                    modifier = Modifier
+                        .offset(
+                            x = (cardW * baseRect.left).coerceIn(0.dp, (cardW - boxW).coerceAtLeast(0.dp)),
+                            y = (cardH * baseRect.top).coerceIn(0.dp, (cardH - boxH).coerceAtLeast(0.dp))
+                        )
+                        .size(boxW, boxH)
+                        .pointerInput(pageIndex, activeAnnot.annotIndex, "move_annot") {
+                            var cur = latestBaseRect
+                            detectDragGestures(
+                                onDragStart = {
+                                    cur = latestBaseRect
+                                    liveAnnotRect = cur
+                                    latestOnOverlayDraggingChanged(true)
+                                },
+                                onDrag = { change, amount ->
+                                    change.consume()
+                                    val dx = amount.x / cardWPx
+                                    val dy = amount.y / cardHPx
+                                    val w = cur.width
+                                    val h = cur.height
+                                    val nl = (cur.left + dx).coerceIn(0f, (1f - w).coerceAtLeast(0f))
+                                    val nt = (cur.top + dy).coerceIn(0f, (1f - h).coerceAtLeast(0f))
+                                    cur = NormalizedRect(nl, nt, (nl + w).coerceAtMost(1f), (nt + h).coerceAtMost(1f))
+                                    liveAnnotRect = cur
+                                },
+                                onDragEnd = {
+                                    latestOnOverlayDraggingChanged(false)
+                                    val finalRect = liveAnnotRect
+                                    if (finalRect != null) {
+                                        latestOnMoveResizeAnnotation(pageIndex, activeAnnot.annotIndex, finalRect)
+                                    }
+                                },
+                                onDragCancel = {
+                                    latestOnOverlayDraggingChanged(false)
+                                    liveAnnotRect = null
+                                }
+                            )
+                        }
+                )
+
+                // 4 corner resize handles (TL, TR, BL, BR)
+                val handleHit = 32.dp
+                val halfH = handleHit / 2
+                data class CornerSpec(val id: String, val xNorm: Float, val yNorm: Float, val isLeft: Boolean, val isTop: Boolean)
+                val corners = listOf(
+                    CornerSpec("tl", baseRect.left, baseRect.top, true, true),
+                    CornerSpec("tr", baseRect.right, baseRect.top, false, true),
+                    CornerSpec("bl", baseRect.left, baseRect.bottom, true, false),
+                    CornerSpec("br", baseRect.right, baseRect.bottom, false, false)
+                )
+                corners.forEach { c ->
+                    Box(
+                        modifier = Modifier
+                            .offset(
+                                x = (cardW * c.xNorm - halfH).coerceIn(0.dp, (cardW - handleHit).coerceAtLeast(0.dp)),
+                                y = (cardH * c.yNorm - halfH).coerceIn(0.dp, (cardH - handleHit).coerceAtLeast(0.dp))
+                            )
+                            .size(handleHit)
+                            .pointerInput(pageIndex, activeAnnot.annotIndex, c.id) {
+                                var cur = latestBaseRect
+                                detectDragGestures(
+                                    onDragStart = {
+                                        cur = latestBaseRect
+                                        liveAnnotRect = cur
+                                        latestOnOverlayDraggingChanged(true)
+                                    },
+                                    onDrag = { change, amount ->
+                                        change.consume()
+                                        val dx = amount.x / cardWPx
+                                        val dy = amount.y / cardHPx
+                                        val minW = 0.035f
+                                        val minH = 0.025f
+                                        val nl = if (c.isLeft) (cur.left + dx).coerceIn(0f, (cur.right - minW).coerceAtLeast(0f)) else cur.left
+                                        val nr = if (!c.isLeft) (cur.right + dx).coerceIn((cur.left + minW).coerceAtMost(1f), 1f) else cur.right
+                                        val nt = if (c.isTop) (cur.top + dy).coerceIn(0f, (cur.bottom - minH).coerceAtLeast(0f)) else cur.top
+                                        val nb = if (!c.isTop) (cur.bottom + dy).coerceIn((cur.top + minH).coerceAtMost(1f), 1f) else cur.bottom
+                                        cur = NormalizedRect(nl, nt, nr, nb)
+                                        liveAnnotRect = cur
+                                    },
+                                    onDragEnd = {
+                                        latestOnOverlayDraggingChanged(false)
+                                        val finalRect = liveAnnotRect
+                                        if (finalRect != null) {
+                                            latestOnMoveResizeAnnotation(pageIndex, activeAnnot.annotIndex, finalRect)
+                                        }
+                                    },
+                                    onDragCancel = {
+                                        latestOnOverlayDraggingChanged(false)
+                                        liveAnnotRect = null
+                                    }
+                                )
+                            }
+                    )
                 }
             }
         }
@@ -874,50 +1235,52 @@ private fun PdfInteractivePageCard(
             BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
                 val cardW = maxWidth
                 val cardH = maxHeight
+                val noteS = appStrings()
                 pageAnnots.forEach { annot ->
                     when (annot.type) {
                         PdfAnnotationType.TEXT_NOTE -> {
+                            // PDFium natively draws the crisp yellow PDF note icon; overlay a clean transparent hit target (zero double-icon!)
+                            val hitW = (cardW * annot.rect.width).coerceAtLeast(28.dp)
+                            val hitH = (cardH * annot.rect.height).coerceAtLeast(28.dp)
                             Box(
                                 modifier = Modifier
-                                    .padding(
-                                        start = (cardW * annot.rect.left.coerceIn(0f, 0.92f)),
-                                        top = (cardH * annot.rect.top.coerceIn(0f, 0.92f))
+                                    .offset(
+                                        x = (cardW * annot.rect.left).coerceIn(0.dp, (cardW - hitW).coerceAtLeast(0.dp)),
+                                        y = (cardH * annot.rect.top).coerceIn(0.dp, (cardH - hitH).coerceAtLeast(0.dp))
                                     )
-                                    .size(22.dp)
-                                    .shadow(3.dp, RoundedCornerShape(5.dp))
-                                    .clip(RoundedCornerShape(5.dp))
-                                    .background(Color(0xFFFFD60A))
-                                    .border(0.8.dp, Color(0xFFD4A000), RoundedCornerShape(5.dp))
-                                    .clickable {
-                                        openedNoteText = annot.contents.ifBlank { "（空便签）" }
-                                    },
-                                contentAlignment = Alignment.Center
-                            ) {
-                                AppleIcon(
-                                    drawableRes = SfSymbols.StickyNote,
-                                    contentDescription = "便签",
-                                    tint = Color(0xFF5C4300),
-                                    modifier = Modifier.size(13.dp)
-                                )
-                            }
+                                    .size(hitW, hitH)
+                                    .clickable(
+                                        interactionSource = remember { MutableInteractionSource() },
+                                        indication = null
+                                    ) {
+                                        latestOnSelectAnnotation(annot)
+                                        openedNoteText = annot.contents.ifBlank { if (noteS.isEn) "(Empty note)" else "（空备注）" }
+                                    }
+                            )
                         }
                         PdfAnnotationType.FREE_TEXT -> {
-                            if (annot.contents.isNotBlank()) {
+                            // PDFium's built-in /Helv renders ASCII natively; render crisp PingFang overlay ONLY for CJK/non-ASCII text!
+                            if (annot.contents.isNotBlank() && annot.contents.any { it.code > 127 }) {
+                                val boxW = (cardW * annot.rect.width).coerceAtLeast(48.dp)
+                                val boxH = (cardH * annot.rect.height).coerceAtLeast(24.dp)
+                                val textCol = if (annot.colorArgb != 0) Color(annot.colorArgb)
+                                    else if (state.darkInvertPages) Color.White else Color(0xFF1D1D1F)
                                 Box(
                                     modifier = Modifier
-                                        .padding(
-                                            start = (cardW * annot.rect.left.coerceIn(0f, 0.85f)),
-                                            top = (cardH * annot.rect.top.coerceIn(0f, 0.92f))
+                                        .offset(
+                                            x = (cardW * annot.rect.left).coerceIn(0.dp, (cardW - boxW).coerceAtLeast(0.dp)),
+                                            y = (cardH * annot.rect.top).coerceIn(0.dp, (cardH - boxH).coerceAtLeast(0.dp))
                                         )
-                                        .clip(RoundedCornerShape(4.dp))
-                                        .background(if (state.darkInvertPages) Color(0xAA1E1E22) else Color(0xCCFFFFFF))
-                                        .padding(horizontal = 4.dp, vertical = 2.dp)
+                                        .size(boxW, boxH)
+                                        .padding(horizontal = 4.dp, vertical = 2.dp),
+                                    contentAlignment = Alignment.Center
                                 ) {
                                     AppleText(
                                         text = annot.contents,
-                                        color = if (state.darkInvertPages) Color.White else Color(annot.colorArgb).copy(alpha = 1f),
-                                        fontSize = 13.sp,
-                                        fontWeight = androidx.compose.ui.text.font.FontWeight.Medium
+                                        color = textCol,
+                                        fontSize = state.textFontSizeSp.coerceIn(11f, 32f).sp,
+                                        fontWeight = if (state.textBold) androidx.compose.ui.text.font.FontWeight.Bold
+                                            else androidx.compose.ui.text.font.FontWeight.Medium
                                     )
                                 }
                             }
@@ -938,7 +1301,7 @@ private fun PdfInteractivePageCard(
                             .padding(horizontal = 12.dp, vertical = 9.dp)
                     ) {
                         AppleText(
-                            text = "便签：$note（轻点关闭）",
+                            text = if (noteS.isEn) "${noteS.stickyNote}: $note (Tap to close)" else "备注：$note（轻点关闭）",
                             color = Color(0xFF3A2D00),
                             fontSize = 12.5.sp
                         )
@@ -947,4 +1310,158 @@ private fun PdfInteractivePageCard(
             }
         }
     }
+}
+
+private fun mergeLineRects(rects: List<NormalizedRect>): List<NormalizedRect> {
+    if (rects.size <= 1) return rects
+    val out = mutableListOf<NormalizedRect>()
+    for (r in rects) {
+        val last = out.lastOrNull()
+        val sameLine = last != null &&
+            kotlin.math.abs(r.top - last.top) < 0.012f &&
+            kotlin.math.abs(r.bottom - last.bottom) < 0.012f &&
+            (r.left - last.right) < 0.03f
+        if (sameLine) {
+            out[out.lastIndex] = NormalizedRect(
+                left = minOf(last!!.left, r.left),
+                top = minOf(last.top, r.top),
+                right = maxOf(last.right, r.right),
+                bottom = maxOf(last.bottom, r.bottom)
+            )
+        } else {
+            out.add(r)
+        }
+    }
+    return out
+}
+
+/**
+ * Liang-Barsky exact polyline clipper against the unit page [0f, 1f] x [0f, 1f].
+ * Segments outside the page are ignored cleanly instead of clamping onto the border,
+ * and strokes that exit and later re-enter the page are split into clean separate sub-strokes.
+ */
+internal fun clipPolylineToUnitPage(points: List<Pair<Float, Float>>): List<List<Pair<Float, Float>>> {
+    if (points.size < 2) return emptyList()
+    val result = mutableListOf<List<Pair<Float, Float>>>()
+    var current = mutableListOf<Pair<Float, Float>>()
+
+    fun flush() {
+        if (current.size >= 2) {
+            result.add(current.toList())
+        }
+        current = mutableListOf()
+    }
+
+    for (i in 0 until points.size - 1) {
+        val (x0, y0) = points[i]
+        val (x1, y1) = points[i + 1]
+        val dx = x1 - x0
+        val dy = y1 - y0
+        var t0 = 0f
+        var t1 = 1f
+        var inside = true
+        val p = floatArrayOf(-dx, dx, -dy, dy)
+        val q = floatArrayOf(x0, 1f - x0, y0, 1f - y0)
+        for (k in 0..3) {
+            if (p[k] == 0f) {
+                if (q[k] < 0f) {
+                    inside = false
+                    break
+                }
+            } else {
+                val r = q[k] / p[k]
+                if (p[k] < 0f) {
+                    if (r > t1) { inside = false; break }
+                    if (r > t0) t0 = r
+                } else {
+                    if (r < t0) { inside = false; break }
+                    if (r < t1) t1 = r
+                }
+            }
+        }
+        if (!inside) {
+            flush()
+            continue
+        }
+        val ax = (x0 + t0 * dx).coerceIn(0f, 1f)
+        val ay = (y0 + t0 * dy).coerceIn(0f, 1f)
+        val bx = (x0 + t1 * dx).coerceIn(0f, 1f)
+        val by = (y0 + t1 * dy).coerceIn(0f, 1f)
+        if (current.isNotEmpty() && t0 == 0f) {
+            current.add(bx to by)
+        } else {
+            flush()
+            current.add(ax to ay)
+            current.add(bx to by)
+        }
+        if (t1 < 1f) {
+            flush()
+        }
+    }
+    flush()
+    return result
+}
+
+/**
+ * Builds a silky quadratic Bezier Path through normalized stroke points (mid-point smoothing,
+ * matching macOS Preview's smooth Pencil/Trackpad ink feel).
+ */
+internal fun buildSmoothStrokePath(
+    pts: List<Pair<Float, Float>>,
+    widthPx: Float,
+    heightPx: Float
+): Path = Path().apply {
+    if (pts.size < 2) return@apply
+    moveTo(pts[0].first * widthPx, pts[0].second * heightPx)
+    if (pts.size == 2) {
+        lineTo(pts[1].first * widthPx, pts[1].second * heightPx)
+    } else {
+        for (i in 1 until pts.size - 1) {
+            val cx = pts[i].first * widthPx
+            val cy = pts[i].second * heightPx
+            val nx = pts[i + 1].first * widthPx
+            val ny = pts[i + 1].second * heightPx
+            quadraticTo(cx, cy, (cx + nx) * 0.5f, (cy + ny) * 0.5f)
+        }
+        val last = pts.last()
+        lineTo(last.first * widthPx, last.second * heightPx)
+    }
+}
+
+/**
+ * Chaikin 2-pass corner-cutting curve subdivision for silky-smooth saved PDF Ink annotations,
+ * preserving exact entry/exit endpoints on the page border.
+ */
+internal fun smoothStrokePoints(
+    pts: List<Pair<Float, Float>>,
+    passes: Int = 2
+): List<Pair<Float, Float>> {
+    if (pts.size < 3) return pts
+    // First remove ultra-close jitter duplicates (< 0.15% of page)
+    val filtered = mutableListOf(pts.first())
+    for (i in 1 until pts.size - 1) {
+        val prev = filtered.last()
+        val dx = pts[i].first - prev.first
+        val dy = pts[i].second - prev.second
+        if (dx * dx + dy * dy > 0.000003f) {
+            filtered.add(pts[i])
+        }
+    }
+    filtered.add(pts.last())
+    if (filtered.size < 3) return filtered
+
+    var cur: List<Pair<Float, Float>> = filtered
+    repeat(passes) {
+        val next = ArrayList<Pair<Float, Float>>(cur.size * 2)
+        next.add(cur.first())
+        for (i in 0 until cur.size - 1) {
+            val (x0, y0) = cur[i]
+            val (x1, y1) = cur[i + 1]
+            next.add((0.75f * x0 + 0.25f * x1) to (0.75f * y0 + 0.25f * y1))
+            next.add((0.25f * x0 + 0.75f * x1) to (0.25f * y0 + 0.75f * y1))
+        }
+        next.add(cur.last())
+        cur = next
+    }
+    return cur
 }

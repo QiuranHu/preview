@@ -31,6 +31,7 @@ enum class SidebarTab(val label: String) {
 
 enum class MarkupTool(val label: String) {
     NONE("浏览"),
+    RECT_SELECT("框选裁剪"),
     HIGHLIGHT("高亮"),
     PEN("涂鸦"),
     SKETCH("智能草图"),
@@ -67,6 +68,7 @@ data class ReaderUiState(
     val initialScrollOffsetRatio: Float = 0f,
     val zoomScale: Float = 1f,
     val fitWidthMode: Boolean = false,
+    val fitWidthScale: Float? = null,
     val viewMode: PdfViewMode = PdfViewMode.CONTINUOUS,
     val sidebarVisible: Boolean = true,
     val sidebarTab: SidebarTab = SidebarTab.THUMBNAILS,
@@ -75,7 +77,10 @@ data class ReaderUiState(
     val highlightColor: HighlightColorOption = HighlightColorOption.YELLOW,
     val highlightModeType: PdfAnnotationType = PdfAnnotationType.HIGHLIGHT,
     val strokeColorArgb: Int = 0xFFE53935.toInt(),
+    val fillColorArgb: Int = 0, // 0 = transparent (no fill), matching macOS Preview default
     val strokeWidthPt: Float = 2.5f,
+    val textFontSizeSp: Float = 16f,
+    val textBold: Boolean = false,
     val darkInvertPages: Boolean = false,
     val outline: List<PdfOutlineNode> = emptyList(),
     val bookmarks: List<UserBookmarkEntity> = emptyList(),
@@ -88,6 +93,10 @@ data class ReaderUiState(
     val searchResults: List<PdfSearchResult> = emptyList(),
     val activeSearchIndex: Int = -1,
     val textSelection: TextSelectionResult? = null,
+    val selectedAnnotation: PdfAnnotationInfo? = null,
+    val cropSelection: Pair<Int, NormalizedRect>? = null,
+    val canUndo: Boolean = false,
+    val canRedo: Boolean = false,
     val metadata: PdfMetadata? = null,
     val currentPageSize: PageSize = PageSize(595f, 842f),
     val showInspector: Boolean = false,

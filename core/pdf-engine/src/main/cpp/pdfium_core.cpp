@@ -1,4 +1,5 @@
 #include "pdfium_common.h"
+#include <fpdf_transformpage.h>
 #include <android/bitmap.h>
 #include <unistd.h>
 #include <sys/stat.h>
@@ -225,6 +226,55 @@ Java_com_apple_preview_pdfengine_PdfiumNative_nativeRenderPageRegion(
 
     AndroidBitmap_unlockPixels(env, bitmap);
     return ok ? JNI_TRUE : JNI_FALSE;
+}
+
+JNIEXPORT jboolean JNICALL
+Java_com_apple_preview_pdfengine_PdfiumNative_nativeCropPage(
+    JNIEnv*, jobject, jlong ptr, jint pageIndex, jfloat lNorm, jfloat tNorm, jfloat rNorm, jfloat bNorm
+) {
+    auto* h = fromPtr(ptr);
+    if (!h) return JNI_FALSE;
+    std::lock_guard<std::mutex> lock(h->mtx);
+    FPDF_PAGE page = FPDF_LoadPage(h->doc, pageIndex);
+    if (!page) return JNI_FALSE;
+    float mbL = 0, mbB = 0, mbR = 0, mbT = 0;
+    if (!FPDFPage_GetCropBox(page, &mbL, &mbB, &mbR, &mbT)) {
+        if (!FPDFPage_GetMediaBox(page, &mbL, &mbB, &mbR, &mbT)) {
+            mbL = 0; mbB = 0;
+            mbR = FPDF_GetPageWidthF(page);
+            mbT = FPDF_GetPageHeightF(page);
+        }
+    }
+    float curW = mbR - mbL;
+    float curH = mbT - mbB;
+    float nl = mbL + std::min(lNorm, rNorm) * curW;
+    float nr = mbL + std::max(lNorm, rNorm) * curW;
+    float nt = mbB + (1.0f - std::min(tNorm, bNorm)) * curH;
+    float nb = mbB + (1.0f - std::max(tNorm, bNorm)) * curH;
+    if (nr - nl < 20.0f || nt - nb < 20.0f) {
+        FPDF_ClosePage(page);
+        return JNI_FALSE;
+    }
+    FPDFPage_SetCropBox(page, nl, nb, nr, nt);
+    FPDF_ClosePage(page);
+    return JNI_TRUE;
+}
+
+JNIEXPORT jboolean JNICALL
+Java_com_apple_preview_pdfengine_PdfiumNative_nativeResetCropPage(
+    JNIEnv*, jobject, jlong ptr, jint pageIndex
+) {
+    auto* h = fromPtr(ptr);
+    if (!h) return JNI_FALSE;
+    std::lock_guard<std::mutex> lock(h->mtx);
+    FPDF_PAGE page = FPDF_LoadPage(h->doc, pageIndex);
+    if (!page) return JNI_FALSE;
+    float mbL = 0, mbB = 0, mbR = 0, mbT = 0;
+    if (FPDFPage_GetMediaBox(page, &mbL, &mbB, &mbR, &mbT)) {
+        FPDFPage_SetCropBox(page, mbL, mbB, mbR, mbT);
+    }
+    FPDF_ClosePage(page);
+    return JNI_TRUE;
 }
 
 JNIEXPORT jboolean JNICALL

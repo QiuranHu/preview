@@ -15,8 +15,26 @@ interface BookDao {
     @Query("SELECT * FROM books ORDER BY lastOpenedAt DESC, addedAt DESC")
     fun observeAllBooks(): Flow<List<BookEntity>>
 
+    @Query("SELECT * FROM books ORDER BY lastOpenedAt DESC, addedAt DESC")
+    suspend fun getAllSync(): List<BookEntity>
+
+    @Query("SELECT * FROM books WHERE title = :title ORDER BY lastPageIndex DESC, lastOpenedAt DESC")
+    suspend fun getByTitle(title: String): List<BookEntity>
+
     @Query("SELECT * FROM books WHERE id = :id LIMIT 1")
     suspend fun getById(id: String): BookEntity?
+
+    @Query("SELECT * FROM books WHERE localPath = :path ORDER BY lastOpenedAt DESC LIMIT 1")
+    suspend fun getByLocalPath(path: String): BookEntity?
+
+    @Query("SELECT * FROM books WHERE uriString = :uri ORDER BY lastOpenedAt DESC LIMIT 1")
+    suspend fun getByUriString(uri: String): BookEntity?
+
+    @Query("DELETE FROM books WHERE localPath = :path AND id != :keepId")
+    suspend fun deleteDuplicatesByLocalPath(path: String, keepId: String)
+
+    @Query("DELETE FROM books WHERE uriString = :uri AND id != :keepId")
+    suspend fun deleteDuplicatesByUriString(uri: String, keepId: String)
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsert(book: BookEntity)

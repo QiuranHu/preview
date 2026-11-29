@@ -66,11 +66,14 @@ class BookLibraryRepository(private val context: Context) {
             fallbackName = displayName,
             fallbackSize = size
         )
-        val existing = bookDao.getById(fingerprint)
+        val existing = (localCopy?.absolutePath?.let { bookDao.getByLocalPath(it) })
+            ?: bookDao.getByUriString(uri.toString())
+            ?: bookDao.getById(fingerprint)
+        val stableId = existing?.id ?: fingerprint
         val now = System.currentTimeMillis()
 
         val (pageCount, coverBmp) = extractMeta(if (localCopy == null) uri else null, localCopy?.absolutePath)
-        val coverFile = coverBmp?.let { saveCover(fingerprint, it) }
+        val coverFile = coverBmp?.let { saveCover(stableId, it) }
 
         val entity = if (existing != null) {
             existing.copy(
@@ -84,7 +87,7 @@ class BookLibraryRepository(private val context: Context) {
             )
         } else {
             BookEntity(
-                id = fingerprint,
+                id = stableId,
                 title = displayName,
                 uriString = if (localCopy == null) uri.toString() else null,
                 localPath = localCopy?.absolutePath,
@@ -96,41 +99,70 @@ class BookLibraryRepository(private val context: Context) {
             )
         }
         bookDao.upsert(entity)
+        entity.localPath?.let { bookDao.deleteDuplicatesByLocalPath(it, entity.id) }
+        entity.uriString?.let { bookDao.deleteDuplicatesByUriString(it, entity.id) }
         entity
     }
 
     suspend fun importLocalFile(
         file: File,
-        extractMeta: suspend (uri: Uri?, localPath: String?) -> Pair<Int, Bitmap?>
+        extractMeta: suspend (uri: Uri?, localPath: String?) -> Pair<Int, Bitmap?>,
+        touchLastOpened: Boolean = true
     ): BookEntity? = withContext(Dispatchers.IO) {
         if (!file.exists() || !file.isFile) return@withContext null
-        val fingerprint = computeFingerprint(null, file, file.name, file.length())
-        val existing = bookDao.getById(fingerprint)
+        val path = file.absolutePath
+        val headerHash = computeHeaderHash(file)
+        val existing = bookDao.getByLocalPath(path) ?: run {
+            val fp = computeFingerprint(null, file, file.name, file.length())
+            bookDao.getById(fp)
+        } ?: run {
+            bookDao.getByTitle(file.name).firstOrNull { candidate ->
+                val cf = candidate.localPath?.let { File(it) }
+                val sameHeader = headerHash != null && cf != null && cf.exists() && computeHeaderHash(cf) == headerHash
+                val similarSize = kotlin.math.abs(candidate.fileSizeBytes - file.length()) <= 512L * 1024L
+                sameHeader || similarSize
+            }
+        }
+        val stableId = existing?.id ?: computeFingerprint(null, file, file.name, file.length())
         val now = System.currentTimeMillis()
-        val (pageCount, coverBmp) = extractMeta(null, file.absolutePath)
-        val coverFile = coverBmp?.let { saveCover(fingerprint, it) }
+        val hasValidMeta = existing != null &&
+            existing.pageCount > 0 &&
+            existing.coverPath != null &&
+            File(existing.coverPath).exists() &&
+            existing.fileSizeBytes == file.length()
 
-        val entity = if (existing != null) {
+        val entity = if (existing != null && hasValidMeta) {
             existing.copy(
-                localPath = file.absolutePath,
-                fileSizeBytes = file.length(),
-                pageCount = if (pageCount > 0) pageCount else existing.pageCount,
-                coverPath = coverFile?.absolutePath ?: existing.coverPath
+                localPath = if (existing.localPath != null && File(existing.localPath).exists()) existing.localPath else path,
+                lastOpenedAt = if (touchLastOpened) now else existing.lastOpenedAt
             )
         } else {
-            BookEntity(
-                id = fingerprint,
-                title = file.name,
-                uriString = null,
-                localPath = file.absolutePath,
-                fileSizeBytes = file.length(),
-                pageCount = pageCount,
-                coverPath = coverFile?.absolutePath,
-                addedAt = now,
-                lastOpenedAt = existing?.lastOpenedAt ?: now
-            )
+            val (pageCount, coverBmp) = extractMeta(null, path)
+            val coverFile = coverBmp?.let { saveCover(stableId, it) }
+            if (existing != null) {
+                existing.copy(
+                    localPath = if (existing.localPath != null && File(existing.localPath).exists()) existing.localPath else path,
+                    fileSizeBytes = file.length(),
+                    pageCount = if (pageCount > 0) pageCount else existing.pageCount,
+                    coverPath = coverFile?.absolutePath ?: existing.coverPath,
+                    lastOpenedAt = if (touchLastOpened) now else existing.lastOpenedAt
+                )
+            } else {
+                BookEntity(
+                    id = stableId,
+                    title = file.name,
+                    uriString = null,
+                    localPath = path,
+                    fileSizeBytes = file.length(),
+                    pageCount = pageCount,
+                    coverPath = coverFile?.absolutePath,
+                    addedAt = now,
+                    lastOpenedAt = now
+                )
+            }
         }
         bookDao.upsert(entity)
+        bookDao.deleteDuplicatesByLocalPath(path, entity.id)
         entity
     }
 
@@ -156,17 +188,59 @@ class BookLibraryRepository(private val context: Context) {
     suspend fun scanAllLocalBooks(
         extractMeta: suspend (uri: Uri?, localPath: String?) -> Pair<Int, Bitmap?>
     ) = withContext(Dispatchers.IO) {
-        // Scan app-managed booksDir & external app filesDir/Books
+        // Scan app-managed booksDir & external app filesDir/Books (preserve existing lastOpenedAt order!)
         val dirs = listOfNotNull(
             booksDir,
             context.getExternalFilesDir("Books")?.apply { mkdirs() }
         )
         for (dir in dirs) {
             dir.listFiles()?.filter { it.isFile && it.name.endsWith(".pdf", ignoreCase = true) }?.forEach { f ->
-                importLocalFile(f, extractMeta)
+                importLocalFile(f, extractMeta, touchLastOpened = false)
+            }
+        }
+        deduplicateLibraryBooks()
+    }
+
+    private suspend fun deduplicateLibraryBooks() {
+        val all = bookDao.getAllSync()
+        val groups = all.groupBy { it.title }
+        for ((_, list) in groups) {
+            if (list.size <= 1) continue
+            val kept = mutableListOf<BookEntity>()
+            val sorted = list.sortedWith(
+                compareByDescending<BookEntity> { it.lastPageIndex }
+                    .thenByDescending { it.lastOpenedAt }
+            )
+            for (book in sorted) {
+                val f = book.localPath?.let { File(it) }
+                val hash = if (f != null && f.exists()) computeHeaderHash(f) else null
+                val isDup = kept.any { existing ->
+                    val ef = existing.localPath?.let { File(it) }
+                    val eHash = if (ef != null && ef.exists()) computeHeaderHash(ef) else null
+                    val sameHash = hash != null && hash == eHash
+                    val samePages = book.pageCount > 0 && book.pageCount == existing.pageCount
+                    val similarSize = kotlin.math.abs(book.fileSizeBytes - existing.fileSizeBytes) <= 512L * 1024L
+                    sameHash || samePages || similarSize
+                }
+                if (isDup) {
+                    bookDao.deleteById(book.id)
+                } else {
+                    kept.add(book)
+                }
             }
         }
     }
+
+    private fun computeHeaderHash(file: File): String? = runCatching {
+        if (!file.exists() || !file.isFile) return null
+        val md = MessageDigest.getInstance("SHA-256")
+        val buf = ByteArray(32768)
+        file.inputStream().use { input ->
+            val n = input.read(buf)
+            if (n > 0) md.update(buf, 0, n) else return null
+        }
+        md.digest().joinToString("") { "%02x".format(it) }
+    }.getOrNull()
 
     private suspend fun scanFolder(
         folder: DocumentFile,

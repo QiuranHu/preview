@@ -129,9 +129,51 @@ internal object PdfiumNative {
         contents: String
     ): Boolean
 
+    external fun nativeMoveResizeAnnotation(
+        docPtr: Long,
+        pageIndex: Int,
+        annotIndex: Int,
+        newLeftNorm: Float,
+        newTopNorm: Float,
+        newRightNorm: Float,
+        newBottomNorm: Float
+    ): Boolean
+
+    external fun nativeUpdateAnnotationContents(
+        docPtr: Long,
+        pageIndex: Int,
+        annotIndex: Int,
+        contents: String
+    ): Boolean
+
+    external fun nativeRestyleAnnotation(
+        docPtr: Long,
+        pageIndex: Int,
+        annotIndex: Int,
+        r: Int,
+        g: Int,
+        b: Int,
+        a: Int,
+        strokeWidthPt: Float
+    ): Boolean
+
+    external fun nativeDuplicateAnnotation(
+        docPtr: Long,
+        pageIndex: Int,
+        annotIndex: Int,
+        dxNorm: Float,
+        dyNorm: Float,
+        fbR: Int,
+        fbG: Int,
+        fbB: Int,
+        fbA: Int
+    ): Boolean
+
     external fun nativeRemoveAnnotation(docPtr: Long, pageIndex: Int, annotIndex: Int): Boolean
 
     // Page editing
+    external fun nativeCropPage(docPtr: Long, pageIndex: Int, lNorm: Float, tNorm: Float, rNorm: Float, bNorm: Float): Boolean
+    external fun nativeResetCropPage(docPtr: Long, pageIndex: Int): Boolean
     external fun nativeRotatePage(docPtr: Long, pageIndex: Int, deltaQuarterTurns: Int): Boolean
     external fun nativeDeletePage(docPtr: Long, pageIndex: Int): Boolean
     external fun nativeInsertBlankPage(docPtr: Long, insertAtIndex: Int, widthPt: Float, heightPt: Float): Boolean

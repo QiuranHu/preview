@@ -52,6 +52,7 @@ enum class PdfAnnotationType(val nativeCode: Int) {
     TEXT_NOTE(1),
     FREE_TEXT(3),
     LINE(4),
+    ARROW(104),
     SQUARE(5),
     CIRCLE(6),
     INK(15),

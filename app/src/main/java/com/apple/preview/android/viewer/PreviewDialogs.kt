@@ -13,7 +13,9 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
@@ -24,7 +26,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
@@ -33,10 +34,13 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.apple.preview.android.settings.AppLanguage
 import com.apple.preview.android.settings.PreviewSettings
 import com.apple.preview.android.settings.SidebarHighlightColor
 import com.apple.preview.android.settings.SidebarHighlightMode
 import com.apple.preview.android.settings.SidebarHighlightSettingsSection
+import com.apple.preview.android.settings.ToastFeedbackLevel
+import com.apple.preview.android.settings.appStrings
 import com.apple.preview.liquidglass.AppleActionButton
 import com.apple.preview.liquidglass.AppleGlassPopoverPanel
 import com.apple.preview.liquidglass.AppleHairlineDivider
@@ -52,12 +56,14 @@ fun DocumentInspectorDialog(
     darkTheme: Boolean,
     onToggleTheme: () -> Unit,
     onToggleDarkInvert: () -> Unit,
+    onSelectLanguage: (AppLanguage) -> Unit = {},
     onSelectHighlightMode: (SidebarHighlightMode) -> Unit = {},
     onSelectHighlightColor: (SidebarHighlightColor) -> Unit = {},
-    onSavePdf: () -> Unit,
+    onSelectToastLevel: (ToastFeedbackLevel) -> Unit = {},
     onPrintPdf: () -> Unit,
     onDismiss: () -> Unit
 ) {
+    val s = appStrings()
     val primaryText = if (darkTheme) PreviewColors.TextPrimaryDark else PreviewColors.TextPrimaryLight
     val secondaryText = if (darkTheme) PreviewColors.TextSecondaryDark else PreviewColors.TextSecondaryLight
     val meta = state.metadata
@@ -65,29 +71,28 @@ fun DocumentInspectorDialog(
     val sizeMmH = (state.currentPageSize.heightPt * 25.4f / 72f).toInt()
 
     AppleGlassPopoverPanel(
-        title = "通用检查器",
+        title = s.generalInspector,
         darkTheme = darkTheme,
         alignment = Alignment.TopEnd,
         topMargin = 54.dp,
         horizontalMargin = 14.dp,
-        minWidth = 300.dp,
-        maxWidth = 344.dp,
+        minWidth = 306.dp,
+        maxWidth = 356.dp,
         onDismiss = onDismiss,
         actions = {
-            AppleActionButton("打印", onClick = { onPrintPdf(); onDismiss() }, darkTheme = darkTheme)
-            AppleActionButton("保存", onClick = { onSavePdf(); onDismiss() }, darkTheme = darkTheme)
-            AppleActionButton("完成", onClick = onDismiss, primary = true, darkTheme = darkTheme)
+            AppleActionButton(s.print, onClick = { onPrintPdf(); onDismiss() }, darkTheme = darkTheme)
+            AppleActionButton(s.done, onClick = onDismiss, primary = true, darkTheme = darkTheme)
         }
     ) {
-        InspectorRow("文件名", state.book?.title ?: "-", primaryText, secondaryText)
-        InspectorRow("总页数", "${state.pageCount} 页", primaryText, secondaryText)
-        InspectorRow("当前页尺寸", "$sizeMmW × $sizeMmH mm", primaryText, secondaryText)
-        InspectorRow("PDF 版本", meta?.pdfVersion ?: "1.4", primaryText, secondaryText)
+        InspectorRow(s.fileName, state.book?.title ?: "-", primaryText, secondaryText)
+        InspectorRow(s.totalPages, s.pagesLabel(state.pageCount), primaryText, secondaryText)
+        InspectorRow(s.pageSize, "$sizeMmW × $sizeMmH mm", primaryText, secondaryText)
+        InspectorRow(s.pdfVersion, meta?.pdfVersion ?: "1.4", primaryText, secondaryText)
         if (!meta?.author.isNullOrBlank()) {
-            InspectorRow("作者", meta!!.author, primaryText, secondaryText)
+            InspectorRow(s.author, meta!!.author, primaryText, secondaryText)
         }
         if (!meta?.producer.isNullOrBlank()) {
-            InspectorRow("编码软件", meta!!.producer, primaryText, secondaryText)
+            InspectorRow(s.encodingSoftware, meta!!.producer, primaryText, secondaryText)
         }
         Spacer(Modifier.height(10.dp))
         AppleHairlineDivider(darkTheme)
@@ -98,7 +103,7 @@ fun DocumentInspectorDialog(
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            AppleText("深色液态玻璃外观", color = primaryText, fontSize = 13.5.sp)
+            AppleText(s.darkGlassAppearance, color = primaryText, fontSize = 13.5.sp)
             AppleSwitch(checked = darkTheme, onCheckedChange = { onToggleTheme() }, darkTheme = darkTheme)
         }
         Spacer(Modifier.height(6.dp))
@@ -107,7 +112,7 @@ fun DocumentInspectorDialog(
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            AppleText("夜间护眼反色页面", color = primaryText, fontSize = 13.5.sp)
+            AppleText(s.nightInvertPages, color = primaryText, fontSize = 13.5.sp)
             AppleSwitch(checked = state.darkInvertPages, onCheckedChange = { onToggleDarkInvert() }, darkTheme = darkTheme)
         }
         Spacer(Modifier.height(10.dp))
@@ -116,8 +121,10 @@ fun DocumentInspectorDialog(
         SidebarHighlightSettingsSection(
             settings = settings,
             darkTheme = darkTheme,
+            onSelectLanguage = onSelectLanguage,
             onSelectMode = onSelectHighlightMode,
-            onSelectColor = onSelectHighlightColor
+            onSelectColor = onSelectHighlightColor,
+            onSelectToastLevel = onSelectToastLevel
         )
     }
 }
@@ -153,9 +160,10 @@ fun JumpToPageDialog(
     onJump: (Int) -> Unit,
     onDismiss: () -> Unit
 ) {
-    var input by remember { mutableStateOf("${currentPage + 1}") }
+    val s = appStrings()
+    var input by remember { mutableStateOf("") }
     AppleGlassPopoverPanel(
-        title = "前往页面",
+        title = s.goToPage,
         darkTheme = darkTheme,
         alignment = Alignment.TopCenter,
         topMargin = 56.dp,
@@ -163,9 +171,9 @@ fun JumpToPageDialog(
         maxWidth = 304.dp,
         onDismiss = onDismiss,
         actions = {
-            AppleActionButton("取消", onClick = onDismiss, darkTheme = darkTheme)
+            AppleActionButton(s.cancel, onClick = onDismiss, darkTheme = darkTheme)
             AppleActionButton(
-                text = "前往",
+                text = s.go,
                 primary = true,
                 darkTheme = darkTheme,
                 onClick = {
@@ -179,10 +187,16 @@ fun JumpToPageDialog(
         AppleTextField(
             value = input,
             onValueChange = { input = it.filter(Char::isDigit) },
-            placeholder = "输入页码 (1 - $pageCount)",
+            placeholder = if (s.isEn) "Page 1–$pageCount (now ${currentPage + 1})" else "输入页码 1–$pageCount（当前第 ${currentPage + 1} 页）",
             darkTheme = darkTheme,
             singleLine = true,
-            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number)
+            autoFocus = true,
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number, imeAction = ImeAction.Go),
+            keyboardActions = KeyboardActions(onGo = {
+                val p = input.toIntOrNull()
+                if (p != null && p in 1..pageCount) onJump(p - 1)
+                onDismiss()
+            })
         )
     }
 }
@@ -190,13 +204,21 @@ fun JumpToPageDialog(
 @Composable
 fun PointTextInputDialog(
     isTextBox: Boolean,
+    initialText: String = "",
+    isEdit: Boolean = false,
     darkTheme: Boolean = false,
     onConfirm: (String) -> Unit,
     onDismiss: () -> Unit
 ) {
-    var text by remember { mutableStateOf("") }
+    val s = appStrings()
+    var text by remember(initialText) { mutableStateOf(initialText) }
     AppleGlassPopoverPanel(
-        title = if (isTextBox) "添加文本框" else "添加便签批注",
+        title = when {
+            isEdit && isTextBox -> if (s.isEn) "Edit Text Box" else "编辑文本框"
+            isEdit -> if (s.isEn) "Edit Note" else "编辑便签"
+            isTextBox -> s.addTextBox
+            else -> s.addStickyNote
+        },
         darkTheme = darkTheme,
         alignment = Alignment.TopCenter,
         topMargin = 72.dp,
@@ -204,9 +226,9 @@ fun PointTextInputDialog(
         maxWidth = 348.dp,
         onDismiss = onDismiss,
         actions = {
-            AppleActionButton("取消", onClick = onDismiss, darkTheme = darkTheme)
+            AppleActionButton(s.cancel, onClick = onDismiss, darkTheme = darkTheme)
             AppleActionButton(
-                text = "添加",
+                text = if (isEdit) s.done else s.add,
                 primary = true,
                 darkTheme = darkTheme,
                 onClick = { onConfirm(text); onDismiss() }
@@ -216,10 +238,11 @@ fun PointTextInputDialog(
         AppleTextField(
             value = text,
             onValueChange = { text = it },
-            placeholder = if (isTextBox) "输入文字内容" else "输入笔记内容",
+            placeholder = if (isTextBox) s.enterTextHint else s.enterNoteHint,
             darkTheme = darkTheme,
             singleLine = false,
-            minLines = 3
+            minLines = 3,
+            autoFocus = true
         )
     }
 }
@@ -230,12 +253,13 @@ fun SignaturePadDialog(
     onSave: (String, List<List<Pair<Float, Float>>>) -> Unit,
     onDismiss: () -> Unit
 ) {
-    var name by remember { mutableStateOf("我的签名") }
+    val s = appStrings()
+    var name by remember { mutableStateOf(if (s.isEn) "My Signature" else "我的签名") }
     val strokes = remember { mutableStateListOf<List<Pair<Float, Float>>>() }
     val activeStroke = remember { mutableStateListOf<Pair<Float, Float>>() }
 
     AppleGlassPopoverPanel(
-        title = "创建手写签名",
+        title = s.createSignature,
         darkTheme = darkTheme,
         alignment = Alignment.TopCenter,
         topMargin = 68.dp,
@@ -243,10 +267,10 @@ fun SignaturePadDialog(
         maxWidth = 388.dp,
         onDismiss = onDismiss,
         actions = {
-            AppleActionButton("清除", onClick = { strokes.clear(); activeStroke.clear() }, darkTheme = darkTheme)
-            AppleActionButton("取消", onClick = onDismiss, darkTheme = darkTheme)
+            AppleActionButton(s.clearCanvas, onClick = { strokes.clear(); activeStroke.clear() }, darkTheme = darkTheme)
+            AppleActionButton(s.cancel, onClick = onDismiss, darkTheme = darkTheme)
             AppleActionButton(
-                text = "保存签名",
+                text = s.saveSignature,
                 primary = true,
                 darkTheme = darkTheme,
                 onClick = { onSave(name, strokes.toList()) }
@@ -256,7 +280,7 @@ fun SignaturePadDialog(
         AppleTextField(
             value = name,
             onValueChange = { name = it },
-            placeholder = "签名名称",
+            placeholder = s.signatureNameHint,
             darkTheme = darkTheme
         )
         Spacer(Modifier.height(10.dp))
@@ -271,34 +295,31 @@ fun SignaturePadDialog(
                     detectDragGestures(
                         onDragStart = { pos ->
                             activeStroke.clear()
-                            activeStroke.add((pos.x / size.width).coerceIn(0f, 1f) to (pos.y / size.height).coerceIn(0f, 1f))
+                            activeStroke.add((pos.x / size.width) to (pos.y / size.height))
                         },
                         onDrag = { change, _ ->
                             change.consume()
-                            activeStroke.add((change.position.x / size.width).coerceIn(0f, 1f) to (change.position.y / size.height).coerceIn(0f, 1f))
+                            activeStroke.add((change.position.x / size.width) to (change.position.y / size.height))
                         },
                         onDragEnd = {
-                            if (activeStroke.size >= 2) strokes.add(activeStroke.toList())
+                            strokes.addAll(clipPolylineToUnitPage(activeStroke))
                             activeStroke.clear()
                         }
                     )
                 }
         ) {
             Canvas(modifier = Modifier.matchParentSize()) {
-                val all = strokes + listOf(activeStroke.toList())
+                val all = strokes + clipPolylineToUnitPage(activeStroke)
                 all.forEach { st ->
                     if (st.size >= 2) {
-                        val p = Path().apply {
-                            moveTo(st[0].first * size.width, st[0].second * size.height)
-                            for (i in 1 until st.size) lineTo(st[i].first * size.width, st[i].second * size.height)
-                        }
+                        val p = buildSmoothStrokePath(st, size.width, size.height)
                         drawPath(p, Color(0xFF1D1D1F), style = Stroke(5f, cap = StrokeCap.Round, join = StrokeJoin.Round))
                     }
                 }
             }
             if (strokes.isEmpty() && activeStroke.isEmpty()) {
                 AppleText(
-                    "在此处手写您的签名",
+                    s.drawSignatureHint,
                     color = Color(0xFF999999),
                     fontSize = 13.sp,
                     modifier = Modifier.align(Alignment.Center)
