@@ -1104,13 +1104,15 @@ fun ManageFolderBooksDialog(
     folder: VirtualFolder,
     allBooks: List<BookEntity>,
     darkTheme: Boolean,
-    onToggleBook: (String) -> Unit,
+    onApplySelectedBooks: (Set<String>) -> Unit,
     onDismiss: () -> Unit
 ) {
     val s = appStrings()
     val primaryText = if (darkTheme) PreviewColors.TextPrimaryDark else PreviewColors.TextPrimaryLight
     val secondaryText = if (darkTheme) PreviewColors.TextSecondaryDark else PreviewColors.TextSecondaryLight
     val accent = if (darkTheme) Color(0xFF0A84FF) else PreviewColors.AppleBlue
+    // Keep selections in local draft state — only take effect when user taps Confirm/OK!
+    var draftSelectedIds by remember(folder.id) { mutableStateOf(folder.bookIds.toSet()) }
 
     AppleGlassPopoverPanel(
         title = if (s.isEn) "Documents in \"${folder.name}\"" else "管理「${folder.name}」中的文稿",
@@ -1121,7 +1123,16 @@ fun ManageFolderBooksDialog(
         maxWidth = 420.dp,
         onDismiss = onDismiss,
         actions = {
-            AppleActionButton(s.done, onClick = onDismiss, primary = true, darkTheme = darkTheme)
+            AppleActionButton(s.cancel, onClick = onDismiss, darkTheme = darkTheme)
+            AppleActionButton(
+                text = if (s.isEn) "OK" else "确定",
+                primary = true,
+                darkTheme = darkTheme,
+                onClick = {
+                    onApplySelectedBooks(draftSelectedIds)
+                    onDismiss()
+                }
+            )
         }
     ) {
         if (allBooks.isEmpty()) {
@@ -1132,7 +1143,7 @@ fun ManageFolderBooksDialog(
             )
         } else {
             allBooks.forEachIndexed { idx, book ->
-                val included = book.id in folder.bookIds
+                val included = book.id in draftSelectedIds
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -1140,7 +1151,13 @@ fun ManageFolderBooksDialog(
                         .clickable(
                             interactionSource = remember { MutableInteractionSource() },
                             indication = null
-                        ) { onToggleBook(book.id) }
+                        ) {
+                            draftSelectedIds = if (included) {
+                                draftSelectedIds - book.id
+                            } else {
+                                draftSelectedIds + book.id
+                            }
+                        }
                         .padding(horizontal = 8.dp, vertical = 10.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(10.dp)

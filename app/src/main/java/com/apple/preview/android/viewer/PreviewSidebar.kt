@@ -3,6 +3,7 @@ package com.apple.preview.android.viewer
 import android.graphics.Bitmap
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -10,6 +11,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -44,6 +46,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -478,7 +481,7 @@ private fun ThumbnailSidebarList(
             }
         }
 
-        // Crisp Apple plus.circle action button at bottom of sidebar (matching 24–26dp optical SF Symbol scale)
+        // Authentic iOS 26 / macOS 27 Liquid Glass circular '+' button (crisp specular rim, lens fill, tactile press — no double-circle!)
         Box(
             modifier = Modifier
                 .align(Alignment.BottomStart)
@@ -487,9 +490,9 @@ private fun ThumbnailSidebarList(
                     androidx.compose.ui.graphics.Brush.verticalGradient(
                         colors = if (floatingOverlay) {
                             if (darkTheme) {
-                                listOf(Color(0x001E1E22), Color(0xCC1C1C20), Color(0xF51A1A1E))
+                                listOf(Color(0x001E1E22), Color(0xBA1C1C20), Color(0xEB1A1A1E))
                             } else {
-                                listOf(Color(0x00F6F6F8), Color(0xCCF4F4F6), Color(0xF5F2F2F5))
+                                listOf(Color(0x00F6F6F8), Color(0xBAF4F4F6), Color(0xEBF2F2F5))
                             }
                         } else {
                             val bg = if (darkTheme) PreviewColors.SidebarDarkBg else PreviewColors.SidebarLightBg
@@ -498,25 +501,56 @@ private fun ThumbnailSidebarList(
                     )
                 )
         ) {
+            val plusInteraction = remember { MutableInteractionSource() }
+            val plusPressed by plusInteraction.collectIsPressedAsState()
+            val plusScale by animateFloatAsState(
+                targetValue = if (plusPressed) 0.91f else 1f,
+                animationSpec = PreviewMotion.tactileSpring(),
+                label = "sidebarPlusScale"
+            )
+            val glassFill = if (darkTheme) {
+                androidx.compose.ui.graphics.Brush.verticalGradient(listOf(Color(0x46FFFFFF), Color(0x26FFFFFF)))
+            } else {
+                androidx.compose.ui.graphics.Brush.verticalGradient(listOf(Color(0xFDFFFFFF), Color(0xE0F2F2F7)))
+            }
+            val glassRim = if (darkTheme) {
+                androidx.compose.ui.graphics.Brush.verticalGradient(listOf(Color(0x68FFFFFF), Color(0x18FFFFFF)))
+            } else {
+                androidx.compose.ui.graphics.Brush.verticalGradient(listOf(Color(0xFFFFFFFF), Color(0x22000000)))
+            }
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = if (floatingOverlay) 14.dp else 12.dp, vertical = if (floatingOverlay) 10.dp else 8.dp),
-                contentAlignment = if (floatingOverlay) Alignment.CenterStart else Alignment.CenterStart
+                    .padding(horizontal = if (floatingOverlay) 14.dp else 12.dp, vertical = if (floatingOverlay) 11.dp else 9.dp),
+                contentAlignment = Alignment.CenterStart
             ) {
                 Box(
                     modifier = Modifier
-                        .size(34.dp)
+                        .size(36.dp)
+                        .graphicsLayer {
+                            scaleX = plusScale
+                            scaleY = plusScale
+                        }
+                        .shadow(
+                            elevation = if (darkTheme) 4.dp else 7.dp,
+                            shape = CircleShape,
+                            ambientColor = Color(0x1A000000),
+                            spotColor = Color(0x24000000)
+                        )
                         .clip(CircleShape)
-                        .background(if (darkTheme) Color(0x1EFFFFFF) else Color(0x0D000000))
-                        .clickable { onInsertBlankPage(state.currentPage) },
+                        .background(glassFill)
+                        .border(0.85.dp, glassRim, CircleShape)
+                        .clickable(
+                            interactionSource = plusInteraction,
+                            indication = null
+                        ) { onInsertBlankPage(state.currentPage) },
                     contentAlignment = Alignment.Center
                 ) {
                     AppleIcon(
-                        drawableRes = SfSymbols.PlusCircle,
+                        drawableRes = SfSymbols.Plus,
                         contentDescription = appStrings().insertBlankAfter,
-                        tint = if (darkTheme) Color(0xE6FFFFFF) else Color(0xCC1D1D1F),
-                        modifier = Modifier.size(26.dp)
+                        tint = if (darkTheme) Color.White else Color(0xFF1D1D1F),
+                        modifier = Modifier.size(21.dp)
                     )
                 }
             }

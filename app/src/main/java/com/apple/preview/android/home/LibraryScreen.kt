@@ -271,9 +271,19 @@ fun LibraryScreen(
                                         .padding(
                                             start = if (isLandscapeSplit) 30.dp else 22.dp,
                                             end = if (isLandscapeSplit) 30.dp else 22.dp,
-                                            top = if (isLandscapeSplit) 82.dp else 88.dp
+                                            top = if (isLandscapeSplit) 82.dp else 88.dp,
+                                            bottom = if (isLandscapeSplit) 48.dp else 108.dp
                                         )
                                 ) {
+                                    if (!isLandscapeSplit) {
+                                        PortraitLargeHeader(
+                                            title = activeVirtualFolder.name,
+                                            count = 0,
+                                            primaryText = primaryText,
+                                            secondaryText = secondaryText
+                                        )
+                                        Spacer(Modifier.height(22.dp))
+                                    }
                                     VirtualFolderHeaderBar(
                                         folderName = activeVirtualFolder.name,
                                         darkTheme = darkTheme,
@@ -283,7 +293,7 @@ fun LibraryScreen(
                                         onManageDocsClick = { managingFolderId = activeVirtualFolder.id }
                                     )
                                     Box(modifier = Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
-                                        Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                        Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
                                             AppleIcon(SfSymbols.Doc, null, tint = secondaryText.copy(alpha = 0.45f), modifier = Modifier.size(46.dp))
                                             AppleText(
                                                 text = if (s.isEn) "This folder is empty" else "此文件夹暂无文稿",
@@ -291,17 +301,39 @@ fun LibraryScreen(
                                                 fontSize = 16.sp,
                                                 fontWeight = FontWeight.SemiBold
                                             )
-                                            Box(
+                                            Spacer(Modifier.height(2.dp))
+                                            val addBtnInteraction = remember { MutableInteractionSource() }
+                                            val addBtnPressed by addBtnInteraction.collectIsPressedAsState()
+                                            val addBtnScale by animateFloatAsState(
+                                                targetValue = if (addBtnPressed) 0.96f else 1f,
+                                                animationSpec = PreviewMotion.tactileSpring(),
+                                                label = "emptyFolderAddBtnScale"
+                                            )
+                                            LiquidGlassPill(
                                                 modifier = Modifier
-                                                    .clip(CircleShape)
-                                                    .background(if (darkTheme) Color(0xFF0A84FF) else PreviewColors.AppleBlue)
-                                                    .clickable { managingFolderId = activeVirtualFolder.id }
-                                                    .padding(horizontal = 18.dp, vertical = 9.dp)
+                                                    .graphicsLayer {
+                                                        scaleX = addBtnScale
+                                                        scaleY = addBtnScale
+                                                    }
+                                                    .clickable(
+                                                        interactionSource = addBtnInteraction,
+                                                        indication = null
+                                                    ) { managingFolderId = activeVirtualFolder.id },
+                                                darkTheme = darkTheme,
+                                                height = 42.dp,
+                                                horizontalPadding = 18.dp
                                             ) {
+                                                AppleIcon(
+                                                    drawableRes = SfSymbols.Plus,
+                                                    contentDescription = null,
+                                                    tint = primaryText,
+                                                    modifier = Modifier.size(18.dp)
+                                                )
+                                                Spacer(Modifier.width(6.dp))
                                                 AppleText(
                                                     text = if (s.isEn) "Add Documents" else "添加文稿到此文件夹",
-                                                    color = Color.White,
-                                                    fontSize = 13.sp,
+                                                    color = primaryText,
+                                                    fontSize = 13.5.sp,
                                                     fontWeight = FontWeight.SemiBold
                                                 )
                                             }
@@ -1503,7 +1535,13 @@ fun LibraryScreen(
                 folder = managingFolder,
                 allBooks = state.allLibraryBooks,
                 darkTheme = darkTheme,
-                onToggleBook = { bookId -> onToggleBookInVirtualFolder(managingFolder.id, bookId) },
+                onApplySelectedBooks = { nextIds ->
+                    val currentIds = managingFolder.bookIds.toSet()
+                    val toAdd = nextIds - currentIds
+                    val toRemove = currentIds - nextIds
+                    toAdd.forEach { bid -> onToggleBookInVirtualFolder(managingFolder.id, bid) }
+                    toRemove.forEach { bid -> onRemoveBookFromVirtualFolder(managingFolder.id, bid) }
+                },
                 onDismiss = { managingFolderId = null }
             )
         }
