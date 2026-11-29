@@ -96,6 +96,7 @@ import com.apple.preview.android.R
 import com.apple.preview.android.settings.AppLanguage
 import com.apple.preview.android.settings.PreviewSettings
 import com.apple.preview.android.settings.PreviewSettingsPage
+import com.apple.preview.android.settings.SettingsEntryLocation
 import com.apple.preview.android.settings.SidebarHighlightColor
 import com.apple.preview.android.settings.SidebarHighlightMode
 import com.apple.preview.android.settings.StartupHomeTab
@@ -137,6 +138,7 @@ fun LibraryScreen(
     onSelectStartupHomeTab: (StartupHomeTab) -> Unit = {},
     onToggleCustomSort: (Boolean) -> Unit = {},
     onToggleTapFullScreen: (Boolean) -> Unit = {},
+    onSelectSettingsEntryLocation: (SettingsEntryLocation) -> Unit = {},
     onSelectSection: (LibrarySection) -> Unit,
     onOpenBook: (BookEntity) -> Unit,
     onImportPdfClick: () -> Unit,
@@ -1299,7 +1301,7 @@ fun LibraryScreen(
                                             onClick = { onSelectSort(LibrarySort.CUSTOM); showAddMenu = false }
                                         )
                                     }
-                                    if (!isLandscapeSplit) {
+                                    if (!isLandscapeSplit && settings.settingsEntryLocation == SettingsEntryLocation.SIDEBAR) {
                                         AppleHairlineDivider(darkTheme, modifier = Modifier.padding(vertical = 3.dp))
                                         AppleMenuItem(
                                             leadingIcon = {
@@ -1315,6 +1317,22 @@ fun LibraryScreen(
                                             onClick = { showAddMenu = false; showSettingsPage = true }
                                         )
                                     }
+                                }
+                            }
+
+                            // Header Settings Liquid Glass circle button (when Settings Entry Location == HEADER, default)
+                            if (settings.settingsEntryLocation == SettingsEntryLocation.HEADER) {
+                                LiquidGlassCircleButton(
+                                    onClick = { showSettingsPage = true },
+                                    darkTheme = darkTheme,
+                                    size = 38.dp
+                                ) {
+                                    AppleIcon(
+                                        drawableRes = SfSymbols.Gear,
+                                        contentDescription = if (s.isEn) "Settings" else "设置",
+                                        tint = primaryText,
+                                        modifier = Modifier.size(25.dp)
+                                    )
                                 }
                             }
 
@@ -1513,6 +1531,7 @@ fun LibraryScreen(
                 onSelectStartupHomeTab = onSelectStartupHomeTab,
                 onToggleCustomSort = onToggleCustomSort,
                 onToggleTapFullScreen = onToggleTapFullScreen,
+                onSelectSettingsEntryLocation = onSelectSettingsEntryLocation,
                 onBack = { showSettingsPage = false }
             )
         }
@@ -1644,34 +1663,29 @@ private fun DockedAppleBrowserSidebar(
             )
         }
 
-        // Bottom Settings anchor with hardware rounded-corner & gesture bar safe clearance
-        val sidebarCornerSafe = rememberBottomCornerSafeInset(minFallback = 8.dp)
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(0.5.dp)
-                .background(footerDivider)
-        )
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .navigationBarsPadding()
-                .padding(
-                    start = 10.dp,
-                    end = 10.dp,
-                    top = 8.dp,
-                    bottom = maxOf(10.dp, sidebarCornerSafe)
-                ),
-            contentAlignment = Alignment.CenterStart
-        ) {
-            SidebarNavRow(
-                label = s.settingsEllipsis,
-                iconRes = SfSymbols.Gear,
-                selected = settingsActive,
-                darkTheme = darkTheme,
-                primaryText = primaryText,
-                onClick = onOpenSettings
+        // Compact bottom Settings anchor matching macOS 27 Music footer (only shown when Settings location == SIDEBAR)
+        if (settings.settingsEntryLocation == SettingsEntryLocation.SIDEBAR) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(0.5.dp)
+                    .background(footerDivider)
             )
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 10.dp, vertical = 8.dp),
+                contentAlignment = Alignment.CenterStart
+            ) {
+                SidebarNavRow(
+                    label = s.settingsEllipsis,
+                    iconRes = SfSymbols.Gear,
+                    selected = settingsActive,
+                    darkTheme = darkTheme,
+                    primaryText = primaryText,
+                    onClick = onOpenSettings
+                )
+            }
         }
     }
 }

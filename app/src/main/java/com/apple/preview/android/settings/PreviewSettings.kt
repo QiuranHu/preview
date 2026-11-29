@@ -50,7 +50,6 @@ import com.apple.preview.liquidglass.AppleText
 import com.apple.preview.liquidglass.LiquidGlassCircleButton
 import com.apple.preview.liquidglass.LiquidGlassHost
 import com.apple.preview.liquidglass.PreviewColors
-import com.apple.preview.liquidglass.rememberBottomCornerSafeInset
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -71,6 +70,11 @@ enum class StartupHomeTab {
     RECENTS,
     FOLDERS,
     ON_DEVICE
+}
+
+enum class SettingsEntryLocation {
+    HEADER,
+    SIDEBAR
 }
 
 enum class SidebarHighlightColor(
@@ -117,7 +121,8 @@ data class PreviewSettings(
     val homeSidebarDefaultOpen: Boolean = true,
     val startupHomeTab: StartupHomeTab = StartupHomeTab.RECENTS,
     val enableCustomSort: Boolean = true,
-    val tapToToggleFullScreen: Boolean = false
+    val tapToToggleFullScreen: Boolean = false,
+    val settingsEntryLocation: SettingsEntryLocation = SettingsEntryLocation.HEADER
 ) {
     fun resolveThumbnailHighlight(sidebarFocused: Boolean, darkTheme: Boolean): Pair<Color, Color> {
         val useUnfocusedGray = sidebarHighlightMode == SidebarHighlightMode.FOCUS_AWARE && !sidebarFocused
@@ -165,6 +170,9 @@ class PreviewSettingsStore(context: Context) {
         }.getOrDefault(StartupHomeTab.RECENTS)
         val customSortEnabled = prefs.getBoolean("enable_custom_sort", true)
         val tapFullScreen = prefs.getBoolean("tap_to_toggle_full_screen", false)
+        val settingsEntry = runCatching {
+            SettingsEntryLocation.valueOf(prefs.getString("settings_entry_location", SettingsEntryLocation.HEADER.name)!!)
+        }.getOrDefault(SettingsEntryLocation.HEADER)
         return PreviewSettings(
             language = lang,
             darkThemeOverride = darkOverride,
@@ -175,8 +183,14 @@ class PreviewSettingsStore(context: Context) {
             homeSidebarDefaultOpen = homeSidebarOpen,
             startupHomeTab = startupTab,
             enableCustomSort = customSortEnabled,
-            tapToToggleFullScreen = tapFullScreen
+            tapToToggleFullScreen = tapFullScreen,
+            settingsEntryLocation = settingsEntry
         )
+    }
+
+    fun setSettingsEntryLocation(location: SettingsEntryLocation) {
+        prefs.edit().putString("settings_entry_location", location.name).apply()
+        _settings.update { it.copy(settingsEntryLocation = location) }
     }
 
     fun setTapToToggleFullScreen(enabled: Boolean) {
@@ -251,7 +265,6 @@ fun SidebarHighlightSettingsSection(
     val s = appStrings()
     val primaryText = if (darkTheme) PreviewColors.TextPrimaryDark else PreviewColors.TextPrimaryLight
     val secondaryText = if (darkTheme) PreviewColors.TextSecondaryDark else PreviewColors.TextSecondaryLight
-    val bottomCornerSafe = rememberBottomCornerSafeInset(minFallback = 12.dp)
 
     // Language 3-segment native capsule switcher (System / 简体中文 / English)
     AppleText(
@@ -559,6 +572,7 @@ fun PreviewSettingsPage(
     onSelectStartupHomeTab: (StartupHomeTab) -> Unit = {},
     onToggleCustomSort: (Boolean) -> Unit = {},
     onToggleTapFullScreen: (Boolean) -> Unit = {},
+    onSelectSettingsEntryLocation: (SettingsEntryLocation) -> Unit = {},
     onBack: () -> Unit
 ) {
     BackHandler(onBack = onBack)
@@ -571,7 +585,6 @@ fun PreviewSettingsPage(
     val dividerColor = if (darkTheme) Color(0x22FFFFFF) else Color(0x14000000)
     val primaryText = if (darkTheme) PreviewColors.TextPrimaryDark else PreviewColors.TextPrimaryLight
     val secondaryText = if (darkTheme) PreviewColors.TextSecondaryDark else PreviewColors.TextSecondaryLight
-    val bottomCornerSafe = rememberBottomCornerSafeInset(minFallback = 12.dp)
     val cardShape = RoundedCornerShape(16.dp)
 
     val selectedColorName = when (settings.sidebarHighlightColor) {
@@ -611,8 +624,8 @@ fun PreviewSettingsPage(
                         .padding(
                             start = if (isWide) 28.dp else 16.dp,
                             end = if (isWide) 28.dp else 16.dp,
-                            top = if (isWide) 68.dp else 64.dp,
-                            bottom = (if (isWide) 36.dp else 28.dp) + bottomCornerSafe
+                            top = if (isWide) 66.dp else 62.dp,
+                            bottom = if (isWide) 24.dp else 18.dp
                         ),
                     verticalArrangement = Arrangement.spacedBy(20.dp)
                 ) {
@@ -892,6 +905,28 @@ fun PreviewSettingsPage(
                             checked = settings.tapToToggleFullScreen,
                             onCheckedChange = onToggleTapFullScreen,
                             darkTheme = darkTheme
+                        )
+                    }
+
+                    SettingsInsetDivider(dividerColor)
+
+                    SettingsPreferenceRow(
+                        title = if (s.isEn) "Settings Button Location" else "设置入口位置",
+                        subtitle = if (s.isEn) "Place the Settings button in the top toolbar or sidebar" else "选择将设置入口放在首页顶部工具栏或左侧边栏底部",
+                        isWide = isWide,
+                        primaryText = primaryText,
+                        secondaryText = secondaryText
+                    ) {
+                        CompactSegmentedControl(
+                            options = listOf(
+                                SettingsEntryLocation.HEADER to (if (s.isEn) "Header" else "顶部工具栏"),
+                                SettingsEntryLocation.SIDEBAR to (if (s.isEn) "Sidebar" else "侧边栏")
+                            ),
+                            selected = settings.settingsEntryLocation,
+                            darkTheme = darkTheme,
+                            primaryText = primaryText,
+                            secondaryText = secondaryText,
+                            onSelect = onSelectSettingsEntryLocation
                         )
                     }
                 }

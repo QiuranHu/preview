@@ -144,6 +144,7 @@ class MainActivity : ComponentActivity() {
                             }
                         },
                         onToggleTapFullScreen = { settingsStore.setTapToToggleFullScreen(it) },
+                        onSelectSettingsEntryLocation = { settingsStore.setSettingsEntryLocation(it) },
                         onSelectSection = { libraryViewModel.selectSection(it) },
                         onOpenBook = { book ->
                             activeBookId = book.id
