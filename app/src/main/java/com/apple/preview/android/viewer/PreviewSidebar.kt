@@ -2,6 +2,7 @@ package com.apple.preview.android.viewer
 
 import android.graphics.Bitmap
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -11,6 +12,7 @@ import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -20,6 +22,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -89,62 +92,91 @@ fun PreviewSidebar(
 
     val innerContent: @Composable () -> Unit = {
         Column(modifier = Modifier.fillMaxSize().padding(top = topContentPadding)) {
-            // Authentic iPadOS 26 Preview portrait floating sidebar header: compact capsule segmented switcher
+            // Authentic iPadOS 26 Preview portrait floating sidebar header:
+            // full-scale 24dp optical SF Symbols + smooth spring sliding glass pill
             if (floatingOverlay && state.searchQuery.isBlank()) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 10.dp, vertical = 7.dp)
-                        .clip(CircleShape)
-                        .background(if (effectiveDark) Color(0x26FFFFFF) else Color(0x10000000))
-                        .border(
-                            0.5.dp,
-                            if (effectiveDark) Color(0x28FFFFFF) else Color(0x12000000),
-                            CircleShape
-                        )
-                        .padding(2.5.dp),
-                    horizontalArrangement = Arrangement.spacedBy(2.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    val tabs = listOf(
+                val tabs = remember {
+                    listOf(
                         SidebarTab.THUMBNAILS to SfSymbols.GridSquares,
                         SidebarTab.TOC to SfSymbols.ListBullet,
                         SidebarTab.NOTES to SfSymbols.StickyNote,
                         SidebarTab.BOOKMARKS to SfSymbols.BookmarkOutline
                     )
-                    tabs.forEach { (tab, icon) ->
-                        val active = state.sidebarTab == tab
+                }
+                val selectedIdx = tabs.indexOfFirst { it.first == state.sidebarTab }.coerceAtLeast(0)
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 10.dp, vertical = 9.dp)
+                        .height(38.dp)
+                        .clip(CircleShape)
+                        .background(if (effectiveDark) Color(0x28FFFFFF) else Color(0x11000000))
+                        .border(
+                            0.6.dp,
+                            if (effectiveDark) Color(0x2EFFFFFF) else Color(0x14000000),
+                            CircleShape
+                        )
+                        .padding(3.dp)
+                ) {
+                    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+                        val segWidth = maxWidth / tabs.size
+                        val indicatorOffset by animateDpAsState(
+                            targetValue = segWidth * selectedIdx,
+                            animationSpec = PreviewMotion.appleSpring(),
+                            label = "sidebarSegIndicator"
+                        )
                         Box(
                             modifier = Modifier
-                                .weight(1f)
-                                .height(26.dp)
-                                .then(
-                                    if (active) {
-                                        Modifier
-                                            .shadow(
-                                                elevation = 2.dp,
-                                                shape = CircleShape,
-                                                ambientColor = Color(0x14000000),
-                                                spotColor = Color(0x1A000000)
-                                            )
-                                            .clip(CircleShape)
-                                            .background(if (effectiveDark) Color(0x40FFFFFF) else Color(0xF5FFFFFF))
-                                    } else {
-                                        Modifier.clip(CircleShape)
-                                    }
+                                .offset(x = indicatorOffset)
+                                .width(segWidth)
+                                .fillMaxHeight()
+                                .shadow(
+                                    elevation = 3.dp,
+                                    shape = CircleShape,
+                                    ambientColor = Color(0x16000000),
+                                    spotColor = Color(0x1F000000)
                                 )
-                                .clickable(
-                                    interactionSource = remember { MutableInteractionSource() },
-                                    indication = null
-                                ) { onSelectTab(tab) },
-                            contentAlignment = Alignment.Center
+                                .clip(CircleShape)
+                                .background(if (effectiveDark) Color(0x46FFFFFF) else Color(0xFAFFFFFF))
+                                .border(
+                                    0.5.dp,
+                                    if (effectiveDark) Color(0x36FFFFFF) else Color(0x14000000),
+                                    CircleShape
+                                )
+                        )
+                        Row(
+                            modifier = Modifier.fillMaxSize(),
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
-                            AppleIcon(
-                                drawableRes = icon,
-                                contentDescription = tab.name,
-                                tint = if (active) (if (effectiveDark) Color.White else PreviewColors.TextPrimaryLight) else secondaryText,
-                                modifier = Modifier.size(16.dp)
-                            )
+                            tabs.forEach { (tab, icon) ->
+                                val active = state.sidebarTab == tab
+                                val iconTint by animateColorAsState(
+                                    targetValue = if (active) {
+                                        if (effectiveDark) Color.White else Color(0xFF1D1D1F)
+                                    } else {
+                                        if (effectiveDark) Color(0xFFAEAEB2) else Color(0xFF636366)
+                                    },
+                                    label = "sidebarTabIconTint"
+                                )
+                                Box(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .fillMaxHeight()
+                                        .clip(CircleShape)
+                                        .clickable(
+                                            interactionSource = remember { MutableInteractionSource() },
+                                            indication = null
+                                        ) { onSelectTab(tab) },
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    AppleIcon(
+                                        drawableRes = icon,
+                                        contentDescription = tab.name,
+                                        tint = iconTint,
+                                        modifier = Modifier.size(24.dp)
+                                    )
+                                }
+                            }
                         }
                     }
                 }
@@ -206,9 +238,9 @@ fun PreviewSidebar(
 
     if (floatingOverlay) {
         val portraitSidebarWidth = if (state.searchQuery.isBlank() && state.sidebarTab == SidebarTab.THUMBNAILS) {
-            168.dp
+            202.dp
         } else {
-            254.dp
+            262.dp
         }
         LiquidGlassPanel(
             modifier = modifier
@@ -428,7 +460,7 @@ private fun ThumbnailSidebarList(
             }
         }
 
-        // Exact bottom-left plus.circle SF icon from macOS 27 Preview (soft bottom fade, zero harsh divider bar!)
+        // Crisp Apple plus.circle action button at bottom of sidebar (matching 24–26dp optical SF Symbol scale)
         Box(
             modifier = Modifier
                 .align(Alignment.BottomStart)
@@ -437,30 +469,36 @@ private fun ThumbnailSidebarList(
                     androidx.compose.ui.graphics.Brush.verticalGradient(
                         colors = if (floatingOverlay) {
                             if (darkTheme) {
-                                listOf(Color(0x001E1E22), Color(0xCC1C1C20), Color(0xF21A1A1E))
+                                listOf(Color(0x001E1E22), Color(0xCC1C1C20), Color(0xF51A1A1E))
                             } else {
-                                listOf(Color(0x00F6F6F8), Color(0xCCF4F4F6), Color(0xF2F2F2F5))
+                                listOf(Color(0x00F6F6F8), Color(0xCCF4F4F6), Color(0xF5F2F2F5))
                             }
                         } else {
                             val bg = if (darkTheme) PreviewColors.SidebarDarkBg else PreviewColors.SidebarLightBg
-                            listOf(bg.copy(alpha = 0f), bg.copy(alpha = 0.85f), bg)
+                            listOf(bg.copy(alpha = 0f), bg.copy(alpha = 0.88f), bg)
                         }
                     )
                 )
         ) {
-            Box(modifier = Modifier.padding(horizontal = if (floatingOverlay) 14.dp else 11.dp, vertical = if (floatingOverlay) 10.dp else 8.dp)) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = if (floatingOverlay) 14.dp else 12.dp, vertical = if (floatingOverlay) 10.dp else 8.dp),
+                contentAlignment = if (floatingOverlay) Alignment.CenterStart else Alignment.CenterStart
+            ) {
                 Box(
                     modifier = Modifier
-                        .size(26.dp)
+                        .size(34.dp)
                         .clip(CircleShape)
+                        .background(if (darkTheme) Color(0x1EFFFFFF) else Color(0x0D000000))
                         .clickable { onInsertBlankPage(state.currentPage) },
                     contentAlignment = Alignment.Center
                 ) {
                     AppleIcon(
                         drawableRes = SfSymbols.PlusCircle,
                         contentDescription = appStrings().insertBlankAfter,
-                        tint = primaryText.copy(alpha = 0.72f),
-                        modifier = Modifier.size(18.dp)
+                        tint = if (darkTheme) Color(0xE6FFFFFF) else Color(0xCC1D1D1F),
+                        modifier = Modifier.size(26.dp)
                     )
                 }
             }
