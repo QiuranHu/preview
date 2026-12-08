@@ -40,6 +40,7 @@ import com.apple.preview.android.settings.SidebarHighlightColor
 import com.apple.preview.android.settings.SidebarHighlightMode
 import com.apple.preview.android.settings.SidebarHighlightSettingsSection
 import com.apple.preview.android.settings.ToastFeedbackLevel
+import com.apple.preview.android.settings.UiFontSize
 import com.apple.preview.android.settings.appStrings
 import com.apple.preview.liquidglass.AppleActionButton
 import com.apple.preview.liquidglass.AppleGlassPopoverPanel
@@ -57,6 +58,7 @@ fun DocumentInspectorDialog(
     onToggleTheme: () -> Unit,
     onToggleDarkInvert: () -> Unit,
     onSelectLanguage: (AppLanguage) -> Unit = {},
+    onSelectUiFontSize: (UiFontSize) -> Unit = {},
     onSelectHighlightMode: (SidebarHighlightMode) -> Unit = {},
     onSelectHighlightColor: (SidebarHighlightColor) -> Unit = {},
     onSelectToastLevel: (ToastFeedbackLevel) -> Unit = {},
@@ -122,6 +124,7 @@ fun DocumentInspectorDialog(
             settings = settings,
             darkTheme = darkTheme,
             onSelectLanguage = onSelectLanguage,
+            onSelectUiFontSize = onSelectUiFontSize,
             onSelectMode = onSelectHighlightMode,
             onSelectColor = onSelectHighlightColor,
             onSelectToastLevel = onSelectToastLevel

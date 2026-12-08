@@ -80,6 +80,7 @@ import com.apple.preview.android.settings.PreviewSettings
 import com.apple.preview.android.settings.SidebarHighlightColor
 import com.apple.preview.android.settings.SidebarHighlightMode
 import com.apple.preview.android.settings.ToastFeedbackLevel
+import com.apple.preview.android.settings.UiFontSize
 import com.apple.preview.android.settings.appStrings
 import com.apple.preview.liquidglass.LiquidGlassHost
 import com.apple.preview.liquidglass.LiquidGlassPill
@@ -98,6 +99,7 @@ fun PreviewReaderScreen(
     darkTheme: Boolean,
     onToggleTheme: () -> Unit,
     onSelectLanguage: (AppLanguage) -> Unit = {},
+    onSelectUiFontSize: (UiFontSize) -> Unit = {},
     onSelectHighlightMode: (SidebarHighlightMode) -> Unit = {},
     onSelectHighlightColor: (SidebarHighlightColor) -> Unit = {},
     onSelectToastLevel: (ToastFeedbackLevel) -> Unit = {},
@@ -798,6 +800,7 @@ fun PreviewReaderScreen(
                     onToggleTheme = onToggleTheme,
                     onToggleDarkInvert = { viewModel.toggleDarkInvert() },
                     onSelectLanguage = onSelectLanguage,
+                    onSelectUiFontSize = onSelectUiFontSize,
                     onSelectHighlightMode = onSelectHighlightMode,
                     onSelectHighlightColor = onSelectHighlightColor,
                     onSelectToastLevel = onSelectToastLevel,

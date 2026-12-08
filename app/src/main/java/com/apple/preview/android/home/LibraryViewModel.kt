@@ -26,7 +26,6 @@ enum class LibrarySort { RECENT, TITLE, SIZE, CUSTOM }
 
 enum class LibrarySection(val label: String) {
     RECENTS("最近项目"),
-    ALL_DOCS("文件夹"),
     ON_DEVICE("此设备")
 }
 
@@ -77,7 +76,6 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
 
     private val initialSection = when ((application as PreviewApp).settingsStore.settings.value.startupHomeTab) {
         StartupHomeTab.RECENTS -> LibrarySection.RECENTS
-        StartupHomeTab.FOLDERS -> LibrarySection.ALL_DOCS
         StartupHomeTab.ON_DEVICE -> LibrarySection.ON_DEVICE
     }
 
@@ -122,13 +120,6 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
         val activeFolder = vFolders.firstOrNull { it.id == openFolderId }
         val baseBooks = when (sec) {
             LibrarySection.RECENTS -> allBooks
-            LibrarySection.ALL_DOCS -> if (activeFolder != null) {
-                val idSet = activeFolder.bookIds.toSet()
-                allBooks.filter { it.id in idSet }
-            } else {
-                val assignedIds = vFolders.flatMap { it.bookIds }.toSet()
-                allBooks.filter { it.id !in assignedIds }
-            }
             LibrarySection.ON_DEVICE -> emptyList()
         }
 
@@ -338,9 +329,7 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
     fun selectSection(target: LibrarySection) {
         val alreadySelected = section.value == target
         section.value = target
-        if (target != LibrarySection.ALL_DOCS || alreadySelected) {
-            activeVirtualFolderId.value = null
-        }
+        activeVirtualFolderId.value = null
         if (target == LibrarySection.ON_DEVICE) {
             if (alreadySelected) {
                 navigateToDeviceDir(storageRoot)

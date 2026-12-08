@@ -101,6 +101,7 @@ import com.apple.preview.android.settings.SidebarHighlightColor
 import com.apple.preview.android.settings.SidebarHighlightMode
 import com.apple.preview.android.settings.StartupHomeTab
 import com.apple.preview.android.settings.ToastFeedbackLevel
+import com.apple.preview.android.settings.UiFontSize
 import com.apple.preview.android.settings.appStrings
 import com.apple.preview.android.viewer.SfSymbols
 import com.apple.preview.liquidglass.AppleHairlineDivider
@@ -130,6 +131,7 @@ fun LibraryScreen(
     darkTheme: Boolean,
     onSelectThemeOverride: (Boolean?) -> Unit = {},
     onSelectLanguage: (AppLanguage) -> Unit = {},
+    onSelectUiFontSize: (UiFontSize) -> Unit = {},
     onSelectHighlightMode: (SidebarHighlightMode) -> Unit = {},
     onSelectHighlightColor: (SidebarHighlightColor) -> Unit = {},
     onSelectToastLevel: (ToastFeedbackLevel) -> Unit = {},
@@ -161,11 +163,7 @@ fun LibraryScreen(
     val activeVirtualFolder = remember(state.virtualFolders, state.activeVirtualFolderId) {
         state.virtualFolders.firstOrNull { it.id == state.activeVirtualFolderId }
     }
-    val sectionTitle = if (state.section == LibrarySection.ALL_DOCS && activeVirtualFolder != null) {
-        activeVirtualFolder.name
-    } else {
-        s.sectionLabel(state.section.name)
-    }
+    val sectionTitle = s.sectionLabel(state.section.name)
     val screenWidthDp = LocalConfiguration.current.screenWidthDp
     val isLandscapeSplit = screenWidthDp >= 840
 
@@ -269,8 +267,7 @@ fun LibraryScreen(
                             onOpenPdfFile = onOpenDevicePdfFile
                         )
                     } else {
-                        val showRootFolders = state.section == LibrarySection.ALL_DOCS && activeVirtualFolder == null
-                        val rootFolders = if (showRootFolders) state.virtualFolders else emptyList()
+                        val rootFolders = emptyList<VirtualFolder>()
                         val validLibraryIds = remember(state.allLibraryBooks) { state.allLibraryBooks.map { it.id }.toSet() }
                         val booksById = remember(state.allLibraryBooks) { state.allLibraryBooks.associateBy { it.id } }
 
@@ -356,11 +353,7 @@ fun LibraryScreen(
                                     darkTheme = darkTheme,
                                     primaryText = primaryText,
                                     secondaryText = secondaryText,
-                                    onImportPdfClick = onImportPdfClick,
-                                    onNewFolderClick = {
-                                        onSelectSection(LibrarySection.ALL_DOCS)
-                                        showCreateFolderDialog = true
-                                    }
+                                    onImportPdfClick = onImportPdfClick
                                 )
                             }
                         } else if (state.isGridView) {
@@ -611,7 +604,7 @@ fun LibraryScreen(
                                                 if (externalContextMenuBookId == book.id) externalContextMenuBookId = null
                                             },
                                             dragModifier = gridDragModifier,
-                                            showFolderActions = state.section == LibrarySection.ALL_DOCS,
+                                            showFolderActions = false,
                                             virtualFolders = state.virtualFolders,
                                             activeVirtualFolder = activeVirtualFolder,
                                             darkTheme = darkTheme,
@@ -872,7 +865,7 @@ fun LibraryScreen(
                                                 if (externalListMenuBookId == book.id) externalListMenuBookId = null
                                             },
                                             dragModifier = listDragModifier,
-                                            showFolderActions = state.section == LibrarySection.ALL_DOCS,
+                                            showFolderActions = false,
                                             virtualFolders = state.virtualFolders,
                                             activeVirtualFolder = activeVirtualFolder,
                                             isLandscape = isLandscapeSplit,
@@ -1260,16 +1253,6 @@ fun LibraryScreen(
                                         darkTheme = darkTheme,
                                         onClick = { showAddMenu = false; onImportPdfClick() }
                                     )
-                                    AppleMenuItem(
-                                        leadingIcon = { AppleIcon(SfSymbols.FolderPlus, null, tint = primaryText, modifier = Modifier.size(19.dp)) },
-                                        text = if (s.isEn) "New Folder" else "新建文件夹",
-                                        darkTheme = darkTheme,
-                                        onClick = {
-                                            showAddMenu = false
-                                            onSelectSection(LibrarySection.ALL_DOCS)
-                                            showCreateFolderDialog = true
-                                        }
-                                    )
                                     AppleHairlineDivider(darkTheme, modifier = Modifier.padding(vertical = 3.dp))
                                     AppleMenuItem(
                                         text = s.sortRecent,
@@ -1399,7 +1382,6 @@ fun LibraryScreen(
                 val navItems = remember(s.isEn) {
                     listOf(
                         Triple(LibrarySection.RECENTS, s.recents, SfSymbols.TabClock),
-                        Triple(LibrarySection.ALL_DOCS, s.folders, SfSymbols.TabFolder),
                         Triple(LibrarySection.ON_DEVICE, s.onDevice, SfSymbols.TabIpad)
                     )
                 }
@@ -1408,7 +1390,7 @@ fun LibraryScreen(
                 // Refined Apple 26 monochrome charcoal/white active state — zero harsh neon blue!
                 val activeTint = if (darkTheme) Color(0xFFFFFFFF) else Color(0xFF1D1D1F)
                 val inactiveTint = if (darkTheme) Color(0xFF9A9AA0) else Color(0xFF6E6E73)
-                val tabWidth = 92.dp
+                val tabWidth = 104.dp
                 val pillInnerPadding = 4.dp
                 val indicatorOffset by animateDpAsState(
                     targetValue = tabWidth * selectedIdx,
@@ -1523,6 +1505,7 @@ fun LibraryScreen(
                 darkTheme = darkTheme,
                 onSelectThemeOverride = onSelectThemeOverride,
                 onSelectLanguage = onSelectLanguage,
+                onSelectUiFontSize = onSelectUiFontSize,
                 onSelectMode = onSelectHighlightMode,
                 onSelectColor = onSelectHighlightColor,
                 onSelectToastLevel = onSelectToastLevel,
@@ -1635,14 +1618,6 @@ private fun DockedAppleBrowserSidebar(
                 darkTheme = darkTheme,
                 primaryText = primaryText,
                 onClick = { onSelectSection(LibrarySection.ON_DEVICE) }
-            )
-            SidebarNavRow(
-                label = s.folders,
-                iconRes = SfSymbols.Folder,
-                selected = !settingsActive && state.section == LibrarySection.ALL_DOCS,
-                darkTheme = darkTheme,
-                primaryText = primaryText,
-                onClick = { onSelectSection(LibrarySection.ALL_DOCS) }
             )
 
             Spacer(Modifier.height(18.dp))
@@ -2264,8 +2239,7 @@ private fun EmptyLibraryView(
     darkTheme: Boolean,
     primaryText: Color,
     secondaryText: Color,
-    onImportPdfClick: () -> Unit,
-    onNewFolderClick: () -> Unit
+    onImportPdfClick: () -> Unit
 ) {
     val s = appStrings()
     Column(
@@ -2284,27 +2258,15 @@ private fun EmptyLibraryView(
         Spacer(Modifier.height(6.dp))
         AppleText(s.noDocumentsHint, color = secondaryText, fontSize = 13.sp)
         Spacer(Modifier.height(22.dp))
-        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            LiquidGlassPill(
-                modifier = Modifier.clickable(onClick = onImportPdfClick),
-                darkTheme = darkTheme,
-                height = 40.dp,
-                horizontalPadding = 18.dp
-            ) {
-                AppleIcon(SfSymbols.Plus, null, tint = PreviewColors.AppleBlue, modifier = Modifier.size(16.dp))
-                Spacer(Modifier.width(6.dp))
-                AppleText(s.openPdf, color = PreviewColors.AppleBlue, fontSize = 14.sp, fontWeight = FontWeight.Medium)
-            }
-            LiquidGlassPill(
-                modifier = Modifier.clickable(onClick = onNewFolderClick),
-                darkTheme = darkTheme,
-                height = 40.dp,
-                horizontalPadding = 18.dp
-            ) {
-                AppleIcon(SfSymbols.FolderPlus, null, tint = primaryText, modifier = Modifier.size(19.dp))
-                Spacer(Modifier.width(6.dp))
-                AppleText(if (s.isEn) "New Folder" else "新建文件夹", color = primaryText, fontSize = 14.sp, fontWeight = FontWeight.Medium)
-            }
+        LiquidGlassPill(
+            modifier = Modifier.clickable(onClick = onImportPdfClick),
+            darkTheme = darkTheme,
+            height = 40.dp,
+            horizontalPadding = 18.dp
+        ) {
+            AppleIcon(SfSymbols.Plus, null, tint = PreviewColors.AppleBlue, modifier = Modifier.size(16.dp))
+            Spacer(Modifier.width(6.dp))
+            AppleText(s.openPdf, color = PreviewColors.AppleBlue, fontSize = 14.sp, fontWeight = FontWeight.Medium)
         }
     }
 }

@@ -141,7 +141,13 @@ data class AppStrings(
     val toastOff: String,
     val toastEssentialDesc: String,
     val toastAllDesc: String,
-    val toastOffDesc: String
+    val toastOffDesc: String,
+    val uiFontSizeTitle: String,
+    val uiFontSizeExtraSmall: String,
+    val uiFontSizeSmall: String,
+    val uiFontSizeDefault: String,
+    val uiFontSizeLarge: String,
+    val uiFontSizeExtraLarge: String
 ) {
     fun docCount(n: Int): String = if (isEn) {
         if (n == 1) "1 Document" else "$n Documents"
@@ -194,7 +200,7 @@ data class AppStrings(
     fun sectionLabel(name: String): String = when (name) {
         "RECENTS" -> recents
         "ON_DEVICE" -> onDevice
-        else -> folders
+        else -> recents
     }
 
     companion object {
@@ -223,7 +229,7 @@ data class AppStrings(
             openPdfDoc = "打开 PDF 文稿",
             linkLocalFolder = "关联本地文件夹",
             noDocuments = "暂无文稿",
-            noDocumentsHint = "打开 PDF 文稿或关联本地文件夹开始阅读",
+            noDocumentsHint = "打开 PDF 文稿开始阅读",
             openPdf = "打开 PDF",
             linkFolder = "关联文件夹",
             openItem = "打开文稿",
@@ -321,7 +327,13 @@ data class AppStrings(
             toastOff = "关闭",
             toastEssentialDesc = "仅在复制、书签、签名库变更或出错时提示",
             toastAllDesc = "高亮、标记、撤销及页面操作均显示提示",
-            toastOffDesc = "隐藏常规操作提示，仅保留错误提醒"
+            toastOffDesc = "隐藏常规操作提示，仅保留错误提醒",
+            uiFontSizeTitle = "界面字体大小",
+            uiFontSizeExtraSmall = "极小",
+            uiFontSizeSmall = "偏小",
+            uiFontSizeDefault = "标准",
+            uiFontSizeLarge = "较大",
+            uiFontSizeExtraLarge = "特大"
         )
 
         val EN = AppStrings(
@@ -349,7 +361,7 @@ data class AppStrings(
             openPdfDoc = "Open PDF Document",
             linkLocalFolder = "Link Local Folder",
             noDocuments = "No Documents",
-            noDocumentsHint = "Open a PDF document or link a local folder to start reading",
+            noDocumentsHint = "Open a PDF document to start reading",
             openPdf = "Open PDF",
             linkFolder = "Add Folder",
             openItem = "Open",
@@ -447,7 +459,13 @@ data class AppStrings(
             toastOff = "Off",
             toastEssentialDesc = "Only show for Copy, Bookmarks, Signatures, or errors",
             toastAllDesc = "Show toast notifications for all editing and page actions",
-            toastOffDesc = "Quiet mode — only show critical error notices"
+            toastOffDesc = "Quiet mode — only show critical error notices",
+            uiFontSizeTitle = "UI Text Size",
+            uiFontSizeExtraSmall = "Extra Small",
+            uiFontSizeSmall = "Small",
+            uiFontSizeDefault = "Default",
+            uiFontSizeLarge = "Large",
+            uiFontSizeExtraLarge = "Extra Large"
         )
 
         fun forLanguage(lang: AppLanguage): AppStrings = if (lang.isEnglish()) EN else ZH

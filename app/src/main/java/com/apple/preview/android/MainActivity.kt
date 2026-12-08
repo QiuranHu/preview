@@ -24,8 +24,11 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.Density
 import androidx.lifecycle.lifecycleScope
 import com.apple.preview.android.home.LibraryScreen
 import com.apple.preview.android.home.LibraryViewModel
@@ -101,11 +104,19 @@ class MainActivity : ComponentActivity() {
                 }
             }
 
-            // Pure Apple Liquid Glass root: disable Android stretch overscroll & provide live CN/EN strings globally!
+            // Pure Apple Liquid Glass root: disable Android stretch overscroll, provide live CN/EN strings & UI font scale globally!
+            val baseDensity = LocalDensity.current
+            val scaledDensity = remember(baseDensity, appSettings.uiFontSize) {
+                Density(
+                    density = baseDensity.density,
+                    fontScale = baseDensity.fontScale * appSettings.uiFontSize.scale
+                )
+            }
             @OptIn(ExperimentalFoundationApi::class)
             CompositionLocalProvider(
                 LocalOverscrollConfiguration provides null,
-                LocalAppStrings provides AppStrings.forLanguage(appSettings.language)
+                LocalAppStrings provides AppStrings.forLanguage(appSettings.language),
+                LocalDensity provides scaledDensity
             ) {
                 AnimatedContent(
                 targetState = activeBookId,
@@ -131,6 +142,7 @@ class MainActivity : ComponentActivity() {
                         darkTheme = darkTheme,
                         onSelectThemeOverride = { settingsStore.setDarkThemeOverride(it) },
                         onSelectLanguage = { settingsStore.setLanguage(it) },
+                        onSelectUiFontSize = { settingsStore.setUiFontSize(it) },
                         onSelectHighlightMode = { settingsStore.setHighlightMode(it) },
                         onSelectHighlightColor = { settingsStore.setHighlightColor(it) },
                         onSelectToastLevel = { settingsStore.setToastFeedbackLevel(it) },
@@ -179,6 +191,7 @@ class MainActivity : ComponentActivity() {
                         darkTheme = darkTheme,
                         onToggleTheme = { settingsStore.setDarkTheme(!darkTheme) },
                         onSelectLanguage = { settingsStore.setLanguage(it) },
+                        onSelectUiFontSize = { settingsStore.setUiFontSize(it) },
                         onSelectHighlightMode = { settingsStore.setHighlightMode(it) },
                         onSelectHighlightColor = { settingsStore.setHighlightColor(it) },
                         onSelectToastLevel = { settingsStore.setToastFeedbackLevel(it) },

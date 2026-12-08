@@ -2,13 +2,18 @@ package com.apple.preview.android.settings
 
 import android.content.Context
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -17,6 +22,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -27,14 +33,26 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -50,10 +68,12 @@ import com.apple.preview.liquidglass.AppleText
 import com.apple.preview.liquidglass.LiquidGlassCircleButton
 import com.apple.preview.liquidglass.LiquidGlassHost
 import com.apple.preview.liquidglass.PreviewColors
+import com.apple.preview.liquidglass.PreviewMotion
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
+import kotlin.math.roundToInt
 
 enum class SidebarHighlightMode(val label: String, val desc: String) {
     FOCUS_AWARE("随焦点切换", "点击侧边栏为高亮色，点击正文自动切换为柔和灰蓝"),
@@ -68,13 +88,30 @@ enum class ToastFeedbackLevel {
 
 enum class StartupHomeTab {
     RECENTS,
-    FOLDERS,
     ON_DEVICE
 }
 
 enum class SettingsEntryLocation {
     HEADER,
     SIDEBAR
+}
+
+enum class UiFontSize(val scale: Float, val percent: Int) {
+    EXTRA_SMALL(0.85f, 85),
+    SMALL(0.92f, 92),
+    DEFAULT(1.0f, 100),
+    LARGE(1.12f, 112),
+    EXTRA_LARGE(1.25f, 125);
+
+    fun label(s: AppStrings): String = when (this) {
+        EXTRA_SMALL -> s.uiFontSizeExtraSmall
+        SMALL -> s.uiFontSizeSmall
+        DEFAULT -> s.uiFontSizeDefault
+        LARGE -> s.uiFontSizeLarge
+        EXTRA_LARGE -> s.uiFontSizeExtraLarge
+    }
+
+    fun formattedLabel(s: AppStrings): String = "${label(s)} · $percent%"
 }
 
 enum class SidebarHighlightColor(
@@ -122,7 +159,8 @@ data class PreviewSettings(
     val startupHomeTab: StartupHomeTab = StartupHomeTab.RECENTS,
     val enableCustomSort: Boolean = true,
     val tapToToggleFullScreen: Boolean = false,
-    val settingsEntryLocation: SettingsEntryLocation = SettingsEntryLocation.HEADER
+    val settingsEntryLocation: SettingsEntryLocation = SettingsEntryLocation.HEADER,
+    val uiFontSize: UiFontSize = UiFontSize.DEFAULT
 ) {
     fun resolveThumbnailHighlight(sidebarFocused: Boolean, darkTheme: Boolean): Pair<Color, Color> {
         val useUnfocusedGray = sidebarHighlightMode == SidebarHighlightMode.FOCUS_AWARE && !sidebarFocused
@@ -173,6 +211,9 @@ class PreviewSettingsStore(context: Context) {
         val settingsEntry = runCatching {
             SettingsEntryLocation.valueOf(prefs.getString("settings_entry_location", SettingsEntryLocation.HEADER.name)!!)
         }.getOrDefault(SettingsEntryLocation.HEADER)
+        val uiFontSize = runCatching {
+            UiFontSize.valueOf(prefs.getString("ui_font_size", UiFontSize.DEFAULT.name)!!)
+        }.getOrDefault(UiFontSize.DEFAULT)
         return PreviewSettings(
             language = lang,
             darkThemeOverride = darkOverride,
@@ -184,8 +225,14 @@ class PreviewSettingsStore(context: Context) {
             startupHomeTab = startupTab,
             enableCustomSort = customSortEnabled,
             tapToToggleFullScreen = tapFullScreen,
-            settingsEntryLocation = settingsEntry
+            settingsEntryLocation = settingsEntry,
+            uiFontSize = uiFontSize
         )
+    }
+
+    fun setUiFontSize(size: UiFontSize) {
+        prefs.edit().putString("ui_font_size", size.name).apply()
+        _settings.update { it.copy(uiFontSize = size) }
     }
 
     fun setSettingsEntryLocation(location: SettingsEntryLocation) {
@@ -258,6 +305,7 @@ fun SidebarHighlightSettingsSection(
     settings: PreviewSettings,
     darkTheme: Boolean,
     onSelectLanguage: (AppLanguage) -> Unit = {},
+    onSelectUiFontSize: (UiFontSize) -> Unit = {},
     onSelectMode: (SidebarHighlightMode) -> Unit,
     onSelectColor: (SidebarHighlightColor) -> Unit,
     onSelectToastLevel: (ToastFeedbackLevel) -> Unit = {}
@@ -318,6 +366,35 @@ fun SidebarHighlightSettingsSection(
             }
         }
     }
+
+    Spacer(Modifier.height(12.dp))
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        AppleText(
+            text = s.uiFontSizeTitle,
+            color = primaryText,
+            fontSize = 13.sp,
+            fontWeight = FontWeight.Medium
+        )
+        AppleText(
+            text = settings.uiFontSize.formattedLabel(s),
+            color = secondaryText,
+            fontSize = 11.5.sp,
+            fontFeatureSettings = "tnum"
+        )
+    }
+    Spacer(Modifier.height(6.dp))
+    UiFontSizeSlider(
+        selected = settings.uiFontSize,
+        darkTheme = darkTheme,
+        primaryText = primaryText,
+        secondaryText = secondaryText,
+        onSelect = onSelectUiFontSize,
+        modifier = Modifier.fillMaxWidth()
+    )
 
     Spacer(Modifier.height(12.dp))
     AppleText(
@@ -507,6 +584,7 @@ fun PreviewSettingsPopover(
     darkTheme: Boolean,
     onToggleTheme: () -> Unit = {},
     onSelectLanguage: (AppLanguage) -> Unit = {},
+    onSelectUiFontSize: (UiFontSize) -> Unit = {},
     onSelectMode: (SidebarHighlightMode) -> Unit,
     onSelectColor: (SidebarHighlightColor) -> Unit,
     onSelectToastLevel: (ToastFeedbackLevel) -> Unit = {},
@@ -542,6 +620,7 @@ fun PreviewSettingsPopover(
             settings = settings,
             darkTheme = darkTheme,
             onSelectLanguage = onSelectLanguage,
+            onSelectUiFontSize = onSelectUiFontSize,
             onSelectMode = onSelectMode,
             onSelectColor = onSelectColor,
             onSelectToastLevel = onSelectToastLevel
@@ -564,6 +643,7 @@ fun PreviewSettingsPage(
     darkTheme: Boolean,
     onSelectThemeOverride: (Boolean?) -> Unit,
     onSelectLanguage: (AppLanguage) -> Unit,
+    onSelectUiFontSize: (UiFontSize) -> Unit = {},
     onSelectMode: (SidebarHighlightMode) -> Unit,
     onSelectColor: (SidebarHighlightColor) -> Unit,
     onSelectToastLevel: (ToastFeedbackLevel) -> Unit,
@@ -670,6 +750,26 @@ fun PreviewSettingsPage(
                             secondaryText = secondaryText,
                             onClick = { onSelectThemeOverride(null) },
                             modifier = Modifier.weight(1f)
+                        )
+                    }
+
+                    SettingsInsetDivider(dividerColor)
+
+                    // Row: UI Text Size (Apple iPadOS/macOS stepped A—A slider)
+                    SettingsPreferenceRow(
+                        title = s.uiFontSizeTitle,
+                        subtitle = settings.uiFontSize.formattedLabel(s),
+                        isWide = isWide,
+                        primaryText = primaryText,
+                        secondaryText = secondaryText
+                    ) {
+                        UiFontSizeSlider(
+                            selected = settings.uiFontSize,
+                            darkTheme = darkTheme,
+                            primaryText = primaryText,
+                            secondaryText = secondaryText,
+                            onSelect = onSelectUiFontSize,
+                            modifier = if (isWide) Modifier.width(236.dp) else Modifier.fillMaxWidth()
                         )
                     }
 
@@ -849,7 +949,6 @@ fun PreviewSettingsPage(
                         CompactSegmentedControl(
                             options = listOf(
                                 StartupHomeTab.RECENTS to s.recents,
-                                StartupHomeTab.FOLDERS to s.folders,
                                 StartupHomeTab.ON_DEVICE to s.onDevice
                             ),
                             selected = settings.startupHomeTab,
@@ -1263,6 +1362,184 @@ private fun <T> CompactSegmentedControl(
                     maxLines = 1
                 )
             }
+        }
+    }
+}
+
+@Composable
+private fun UiFontSizeSlider(
+    selected: UiFontSize,
+    darkTheme: Boolean,
+    primaryText: Color,
+    secondaryText: Color,
+    onSelect: (UiFontSize) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val steps = UiFontSize.entries
+    val maxIdx = (steps.size - 1).coerceAtLeast(1)
+    val selectedIndex = steps.indexOf(selected).coerceIn(0, maxIdx)
+    val defaultIndex = steps.indexOf(UiFontSize.DEFAULT).coerceIn(0, maxIdx)
+    val haptic = LocalHapticFeedback.current
+    val density = LocalDensity.current
+    val latestOnSelect by rememberUpdatedState(onSelect)
+    val latestSelectedIndex by rememberUpdatedState(selectedIndex)
+
+    var isDragging by remember { mutableStateOf(false) }
+    var dragFraction by remember { mutableFloatStateOf(selectedIndex.toFloat() / maxIdx) }
+
+    val targetFraction = if (isDragging) dragFraction else selectedIndex.toFloat() / maxIdx
+    val animatedFraction by animateFloatAsState(
+        targetValue = targetFraction,
+        animationSpec = if (isDragging) androidx.compose.animation.core.snap() else PreviewMotion.appleSpring(),
+        label = "uiFontSizeThumb"
+    )
+
+    val smallASp = with(density) { 12.dp.toSp() }
+    val largeASp = with(density) { 18.dp.toSp() }
+    val trackInactive = if (darkTheme) Color(0x38FFFFFF) else Color(0x22000000)
+    val tickInactive = if (darkTheme) Color(0x52FFFFFF) else Color(0x36000000)
+    val thumbBorder = if (darkTheme) Color(0x36FFFFFF) else Color(0x1C000000)
+
+    fun selectIndex(index: Int) {
+        val clamped = index.coerceIn(0, maxIdx)
+        if (clamped != latestSelectedIndex) {
+            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+            latestOnSelect(steps[clamped])
+        }
+    }
+
+    Row(
+        modifier = modifier,
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        Box(
+            modifier = Modifier
+                .size(28.dp)
+                .clip(CircleShape)
+                .clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null,
+                    enabled = selectedIndex > 0
+                ) { selectIndex(selectedIndex - 1) },
+            contentAlignment = Alignment.Center
+        ) {
+            AppleText(
+                text = "A",
+                color = if (selectedIndex > 0) primaryText else secondaryText.copy(alpha = 0.45f),
+                fontSize = smallASp,
+                fontWeight = FontWeight.Medium
+            )
+        }
+
+        val thumbSize = 22.dp
+        val thumbRadius = thumbSize / 2
+        val padPx = with(density) { thumbRadius.toPx() }
+
+        BoxWithConstraints(
+            modifier = Modifier
+                .weight(1f)
+                .height(32.dp)
+                .pointerInput(steps.size, padPx) {
+                    detectTapGestures { pos ->
+                        val trackW = (size.width - padPx * 2f).coerceAtLeast(1f)
+                        val frac = ((pos.x - padPx) / trackW).coerceIn(0f, 1f)
+                        selectIndex((frac * maxIdx).roundToInt())
+                    }
+                }
+                .pointerInput(steps.size, padPx) {
+                    detectHorizontalDragGestures(
+                        onDragStart = { pos ->
+                            isDragging = true
+                            val trackW = (size.width - padPx * 2f).coerceAtLeast(1f)
+                            val frac = ((pos.x - padPx) / trackW).coerceIn(0f, 1f)
+                            dragFraction = frac
+                            selectIndex((frac * maxIdx).roundToInt())
+                        },
+                        onHorizontalDrag = { change, _ ->
+                            change.consume()
+                            val trackW = (size.width - padPx * 2f).coerceAtLeast(1f)
+                            val frac = ((change.position.x - padPx) / trackW).coerceIn(0f, 1f)
+                            dragFraction = frac
+                            selectIndex((frac * maxIdx).roundToInt())
+                        },
+                        onDragEnd = { isDragging = false },
+                        onDragCancel = { isDragging = false }
+                    )
+                },
+            contentAlignment = Alignment.CenterStart
+        ) {
+            val travelWidth = (maxWidth - thumbSize).coerceAtLeast(1.dp)
+
+            Canvas(modifier = Modifier.fillMaxSize()) {
+                val padX = thumbRadius.toPx()
+                val trackW = (size.width - padX * 2f).coerceAtLeast(1f)
+                val centerY = size.height / 2f
+                val trackH = 3.5.dp.toPx()
+                val corner = CornerRadius(trackH / 2f, trackH / 2f)
+
+                drawRoundRect(
+                    color = trackInactive,
+                    topLeft = Offset(padX, centerY - trackH / 2f),
+                    size = Size(trackW, trackH),
+                    cornerRadius = corner
+                )
+                val activeW = (trackW * animatedFraction).coerceIn(0f, trackW)
+                if (activeW > 0f) {
+                    drawRoundRect(
+                        color = PreviewColors.AppleBlue,
+                        topLeft = Offset(padX, centerY - trackH / 2f),
+                        size = Size(activeW, trackH),
+                        cornerRadius = corner
+                    )
+                }
+
+                for (i in 0..maxIdx) {
+                    val x = padX + trackW * (i.toFloat() / maxIdx)
+                    val tickH = if (i == defaultIndex) 11.dp.toPx() else 7.dp.toPx()
+                    val isActiveTick = i.toFloat() / maxIdx <= animatedFraction + 0.001f
+                    drawLine(
+                        color = if (isActiveTick) PreviewColors.AppleBlue else tickInactive,
+                        start = Offset(x, centerY - tickH / 2f),
+                        end = Offset(x, centerY + tickH / 2f),
+                        strokeWidth = 1.5.dp.toPx()
+                    )
+                }
+            }
+
+            Box(
+                modifier = Modifier
+                    .offset(x = travelWidth * animatedFraction)
+                    .size(thumbSize)
+                    .shadow(
+                        elevation = 3.dp,
+                        shape = CircleShape,
+                        ambientColor = Color(0x2A000000),
+                        spotColor = Color(0x36000000)
+                    )
+                    .clip(CircleShape)
+                    .background(Color.White)
+                    .border(0.75.dp, thumbBorder, CircleShape)
+            )
+        }
+
+        Box(
+            modifier = Modifier
+                .size(28.dp)
+                .clip(CircleShape)
+                .clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null,
+                    enabled = selectedIndex < maxIdx
+                ) { selectIndex(selectedIndex + 1) },
+            contentAlignment = Alignment.Center
+        ) {
+            AppleText(
+                text = "A",
+                color = if (selectedIndex < maxIdx) primaryText else secondaryText.copy(alpha = 0.45f),
+                fontSize = largeASp,
+                fontWeight = FontWeight.Medium
+            )
         }
     }
 }
