@@ -12,3 +12,5 @@
 *.apk
 *.aab
 core/pdf-engine/third_party/
+web/node_modules/
+web/dist/

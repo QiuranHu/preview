@@ -3,6 +3,9 @@ package com.apple.preview.android
 import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
+import android.os.SystemClock
+import android.view.View
+import android.view.ViewTreeObserver
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -45,14 +48,34 @@ class MainActivity : ComponentActivity() {
     private val libraryViewModel: LibraryViewModel by viewModels()
     private val readerViewModel: ReaderViewModel by viewModels()
     private var incomingPdfUri = mutableStateOf<Uri?>(null)
+    private var skipNextResumeRefresh = true
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // Eagerly instantiate LibraryViewModel before setContent so DB/folder state starts immediately
+        val libVm = libraryViewModel
         enableEdgeToEdge(
             statusBarStyle = SystemBarStyle.auto(android.graphics.Color.TRANSPARENT, android.graphics.Color.TRANSPARENT),
             navigationBarStyle = SystemBarStyle.auto(android.graphics.Color.TRANSPARENT, android.graphics.Color.TRANSPARENT)
         )
         handleIncomingIntent(intent)
+
+        // Keep the launch splash on screen for the brief moment until the initial library snapshot is ready,
+        // preventing any first-frame flash of an empty list (with a 650ms safety cap).
+        val contentView = findViewById<View>(android.R.id.content)
+        val launchStartMs = SystemClock.uptimeMillis()
+        contentView.viewTreeObserver.addOnPreDrawListener(
+            object : ViewTreeObserver.OnPreDrawListener {
+                override fun onPreDraw(): Boolean {
+                    val ready = libVm.uiState.value.isInitialReady ||
+                        (SystemClock.uptimeMillis() - launchStartMs) >= 650L
+                    if (ready) {
+                        contentView.viewTreeObserver.removeOnPreDrawListener(this)
+                    }
+                    return ready
+                }
+            }
+        )
 
         setContent {
             val systemDark = isSystemInDarkTheme()
@@ -147,6 +170,7 @@ class MainActivity : ComponentActivity() {
                         onSelectHighlightColor = { settingsStore.setHighlightColor(it) },
                         onSelectToastLevel = { settingsStore.setToastFeedbackLevel(it) },
                         onToggleReadingProgressBar = { settingsStore.setShowReadingProgressBar(it) },
+                        onToggleFullSizeFolderCard = { settingsStore.setFullSizeFolderCard(it) },
                         onToggleHomeSidebarDefault = { settingsStore.setHomeSidebarDefaultOpen(it) },
                         onSelectStartupHomeTab = { settingsStore.setStartupHomeTab(it) },
                         onToggleCustomSort = { enabled ->
@@ -167,11 +191,12 @@ class MainActivity : ComponentActivity() {
                         onToggleGrid = { libraryViewModel.setGridView(it) },
                         onSelectSort = { libraryViewModel.setSort(it) },
                         onMoveBookCustomOrder = { bookId, delta -> libraryViewModel.moveBookInCustomOrder(bookId, delta) },
-                        onCreateVirtualFolder = { libraryViewModel.createVirtualFolder(it) },
+                        onCreateVirtualFolder = { name, bookId -> libraryViewModel.createVirtualFolder(name, bookId) },
                         onRenameVirtualFolder = { id, name -> libraryViewModel.renameVirtualFolder(id, name) },
                         onDeleteVirtualFolder = { libraryViewModel.deleteVirtualFolder(it) },
                         onOpenVirtualFolder = { libraryViewModel.openVirtualFolder(it) },
                         onToggleBookInVirtualFolder = { fid, bid -> libraryViewModel.toggleBookInVirtualFolder(fid, bid) },
+                        onSetVirtualFolderBooks = { fid, ids -> libraryViewModel.setVirtualFolderBooks(fid, ids) },
                         onRemoveBookFromVirtualFolder = { fid, bid -> libraryViewModel.removeBookFromVirtualFolder(fid, bid) },
                         onNavigateDeviceDir = { libraryViewModel.navigateToDeviceDir(it) },
                         onNavigateDeviceUp = { libraryViewModel.navigateDeviceUp() },
@@ -205,6 +230,10 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
+        if (skipNextResumeRefresh) {
+            skipNextResumeRefresh = false
+            return
+        }
         libraryViewModel.refreshStoragePermissionAndDir()
     }
 

@@ -41,7 +41,8 @@ data class DeviceFileItem(
 data class DeviceBrowserSnapshot(
     val currentDir: File,
     val items: List<DeviceFileItem> = emptyList(),
-    val isLoading: Boolean = false,
+    val isLoading: Boolean = true,
+    val hasLoadedOnce: Boolean = false,
     val isRestricted: Boolean = false,
     val hasAllFilesAccess: Boolean = false
 )
@@ -56,16 +57,23 @@ data class LibraryUiState(
     val searchQuery: String = "",
     val isGridView: Boolean = true,
     val sort: LibrarySort = LibrarySort.RECENT,
+    val isLibraryLoaded: Boolean = false,
     val isImporting: Boolean = false,
     // Internal Storage Browser ("此设备")
     val deviceCurrentPath: String = "",
     val deviceRootPath: String = "",
     val deviceAppBooksPath: String = "",
     val deviceItems: List<DeviceFileItem> = emptyList(),
-    val deviceDirLoading: Boolean = false,
+    val deviceDirLoading: Boolean = true,
     val deviceDirRestricted: Boolean = false,
     val hasAllFilesAccess: Boolean = false
-)
+) {
+    val isInitialReady: Boolean
+        get() = when (section) {
+            LibrarySection.RECENTS -> isLibraryLoaded
+            LibrarySection.ON_DEVICE -> !deviceDirLoading && deviceCurrentPath.isNotEmpty()
+        }
+}
 
 class LibraryViewModel(application: Application) : AndroidViewModel(application) {
 
@@ -84,42 +92,47 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
     private val isGridView = MutableStateFlow(true)
     private val sort = MutableStateFlow(LibrarySort.RECENT)
     private val isImporting = MutableStateFlow(false)
+    private val initialLocalScanDone = MutableStateFlow(false)
     private val activeVirtualFolderId = MutableStateFlow<String?>(null)
     private val deviceBrowser = MutableStateFlow(
         DeviceBrowserSnapshot(
             currentDir = storageRoot,
+            isLoading = true,
+            hasLoadedOnce = false,
             hasAllFilesAccess = checkAllFilesAccess()
         )
     )
     private var deviceLoadJob: Job? = null
 
-    @Suppress("UNCHECKED_CAST")
-    val uiState: StateFlow<LibraryUiState> = combine(
-        repo.observeBooks(),
-        virtualStore.folders,
-        virtualStore.customOrder,
-        section,
-        searchQuery,
-        isGridView,
-        sort,
-        isImporting,
-        activeVirtualFolderId,
-        deviceBrowser
-    ) { arr ->
-        val allBooks = arr[0] as List<BookEntity>
-        val vFolders = arr[1] as List<VirtualFolder>
-        val customOrderIds = arr[2] as List<String>
-        val sec = arr[3] as LibrarySection
-        val query = arr[4] as String
-        val grid = arr[5] as Boolean
-        val sortOrder = arr[6] as LibrarySort
-        val importing = arr[7] as Boolean
-        val openFolderId = arr[8] as String?
-        val devSnap = arr[9] as DeviceBrowserSnapshot
-
-        val activeFolder = vFolders.firstOrNull { it.id == openFolderId }
+    private fun buildUiState(
+        allBooksOrNull: List<BookEntity>?,
+        vFolders: List<VirtualFolder>,
+        customOrderIds: List<String>,
+        sec: LibrarySection,
+        query: String,
+        grid: Boolean,
+        sortOrder: LibrarySort,
+        importing: Boolean,
+        localScanDone: Boolean,
+        openFolderId: String?,
+        devSnap: DeviceBrowserSnapshot
+    ): LibraryUiState {
+        val allBooks = allBooksOrNull.orEmpty()
+        val libraryLoaded = allBooksOrNull != null && (allBooksOrNull.isNotEmpty() || localScanDone)
+        val activeFolder = if (sec == LibrarySection.RECENTS) vFolders.firstOrNull { it.id == openFolderId } else null
+        val booksById = allBooks.associateBy { it.id }
         val baseBooks = when (sec) {
-            LibrarySection.RECENTS -> allBooks
+            LibrarySection.RECENTS -> when {
+                activeFolder != null -> {
+                    val idSet = activeFolder.bookIds.toSet()
+                    allBooks.filter { it.id in idSet }
+                }
+                query.isNotBlank() -> allBooks
+                else -> {
+                    val assignedIds = vFolders.flatMap { it.bookIds }.toSet()
+                    allBooks.filter { it.id !in assignedIds }
+                }
+            }
             LibrarySection.ON_DEVICE -> emptyList()
         }
 
@@ -137,8 +150,20 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
             )
         }
 
-        val filteredFolders = if (query.isBlank()) vFolders
+        val rawFolders = if (query.isBlank()) vFolders
         else vFolders.filter { it.name.contains(query.trim(), ignoreCase = true) }
+        val filteredFolders = when (sortOrder) {
+            LibrarySort.TITLE -> rawFolders.sortedBy { it.name.lowercase() }
+            LibrarySort.SIZE -> rawFolders.sortedByDescending { f ->
+                f.bookIds.sumOf { bid -> booksById[bid]?.fileSizeBytes ?: 0L }
+            }
+            LibrarySort.RECENT, LibrarySort.CUSTOM -> rawFolders.sortedByDescending { f ->
+                maxOf(
+                    f.createdAt,
+                    f.bookIds.maxOfOrNull { bid -> booksById[bid]?.lastOpenedAt ?: 0L } ?: 0L
+                )
+            }
+        }
 
         val rawDeviceItems = if (query.isBlank()) devSnap.items
         else devSnap.items.filter { it.name.contains(query.trim(), ignoreCase = true) }
@@ -169,7 +194,7 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
         }
         val sortedDeviceItems = pinnedShortcut + sortedRegularDeviceItems
 
-        LibraryUiState(
+        return LibraryUiState(
             books = sortedBooks,
             allLibraryBooks = allBooks.sortedByDescending { it.lastOpenedAt },
             virtualFolders = filteredFolders,
@@ -179,16 +204,62 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
             searchQuery = query,
             isGridView = grid,
             sort = sortOrder,
+            isLibraryLoaded = libraryLoaded,
             isImporting = importing,
             deviceCurrentPath = devSnap.currentDir.absolutePath,
             deviceRootPath = storageRoot.absolutePath,
             deviceAppBooksPath = appBooksCanonical,
             deviceItems = sortedDeviceItems,
-            deviceDirLoading = devSnap.isLoading,
+            deviceDirLoading = devSnap.isLoading || !devSnap.hasLoadedOnce,
             deviceDirRestricted = devSnap.isRestricted,
             hasAllFilesAccess = devSnap.hasAllFilesAccess
         )
-    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), LibraryUiState())
+    }
+
+    @Suppress("UNCHECKED_CAST")
+    val uiState: StateFlow<LibraryUiState> = combine(
+        repo.booksState,
+        virtualStore.folders,
+        virtualStore.customOrder,
+        section,
+        searchQuery,
+        isGridView,
+        sort,
+        isImporting,
+        initialLocalScanDone,
+        activeVirtualFolderId,
+        deviceBrowser
+    ) { arr ->
+        buildUiState(
+            allBooksOrNull = arr[0] as List<BookEntity>?,
+            vFolders = arr[1] as List<VirtualFolder>,
+            customOrderIds = arr[2] as List<String>,
+            sec = arr[3] as LibrarySection,
+            query = arr[4] as String,
+            grid = arr[5] as Boolean,
+            sortOrder = arr[6] as LibrarySort,
+            importing = arr[7] as Boolean,
+            localScanDone = arr[8] as Boolean,
+            openFolderId = arr[9] as String?,
+            devSnap = arr[10] as DeviceBrowserSnapshot
+        )
+    }.stateIn(
+        viewModelScope,
+        SharingStarted.Eagerly,
+        buildUiState(
+            allBooksOrNull = repo.booksState.value,
+            vFolders = virtualStore.folders.value,
+            customOrderIds = virtualStore.customOrder.value,
+            sec = initialSection,
+            query = "",
+            grid = true,
+            sortOrder = LibrarySort.RECENT,
+            importing = false,
+            localScanDone = false,
+            openFolderId = null,
+            devSnap = deviceBrowser.value
+        )
+    )
 
     init {
         refreshLocalBooks()
@@ -204,7 +275,12 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
     }
 
     fun refreshStoragePermissionAndDir() {
-        loadDeviceDirectory(deviceBrowser.value.currentDir, keepItemsWhileLoading = true)
+        val snap = deviceBrowser.value
+        val currentAccess = checkAllFilesAccess()
+        if (deviceLoadJob?.isActive == true && snap.hasAllFilesAccess == currentAccess) {
+            return
+        }
+        loadDeviceDirectory(snap.currentDir, keepItemsWhileLoading = true)
     }
 
     fun navigateToDeviceDir(dir: File) {
@@ -296,6 +372,7 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
                     currentDir = dir,
                     items = finalList,
                     isLoading = false,
+                    hasLoadedOnce = true,
                     isRestricted = isRestricted,
                     hasAllFilesAccess = access
                 )
@@ -317,11 +394,13 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
 
     fun refreshLocalBooks() {
         viewModelScope.launch {
-            isImporting.value = true
+            val showSpinner = repo.booksState.value.isNullOrEmpty()
+            if (showSpinner) isImporting.value = true
             try {
                 repo.scanAllLocalBooks(::extractPdfMeta)
             } finally {
-                isImporting.value = false
+                initialLocalScanDone.value = true
+                if (showSpinner) isImporting.value = false
             }
         }
     }
@@ -352,8 +431,8 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
     }
 
     // --- Virtual Folders (zero file copying — pure in-app references!) ---
-    fun createVirtualFolder(name: String) {
-        virtualStore.createFolder(name)
+    fun createVirtualFolder(name: String, initialBookId: String? = null) {
+        virtualStore.createFolder(name, initialBookId)
     }
 
     fun renameVirtualFolder(folderId: String, newName: String) {
@@ -375,6 +454,10 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
         virtualStore.toggleBookInFolder(folderId, bookId)
     }
 
+    fun setVirtualFolderBooks(folderId: String, selectedBookIds: Set<String>) {
+        virtualStore.setFolderBooks(folderId, selectedBookIds)
+    }
+
     fun removeBookFromVirtualFolder(folderId: String, bookId: String) {
         virtualStore.removeBookFromFolder(folderId, bookId)
     }
@@ -390,7 +473,13 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
             isImporting.value = true
             try {
                 val book = repo.importUri(uri, ::extractPdfMeta)
-                if (book != null) onImported?.invoke(book)
+                if (book != null) {
+                    val targetFolderId = if (section.value == LibrarySection.RECENTS) activeVirtualFolderId.value else null
+                    if (targetFolderId != null) {
+                        virtualStore.moveBookToFolder(targetFolderId, book.id)
+                    }
+                    onImported?.invoke(book)
+                }
             } finally {
                 isImporting.value = false
             }

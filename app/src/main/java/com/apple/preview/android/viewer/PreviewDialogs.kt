@@ -30,6 +30,7 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
@@ -257,6 +258,7 @@ fun SignaturePadDialog(
     onDismiss: () -> Unit
 ) {
     val s = appStrings()
+    val focusManager = LocalFocusManager.current
     var name by remember { mutableStateOf(if (s.isEn) "My Signature" else "我的签名") }
     val strokes = remember { mutableStateListOf<List<Pair<Float, Float>>>() }
     val activeStroke = remember { mutableStateListOf<Pair<Float, Float>>() }
@@ -284,7 +286,9 @@ fun SignaturePadDialog(
             value = name,
             onValueChange = { name = it },
             placeholder = s.signatureNameHint,
-            darkTheme = darkTheme
+            darkTheme = darkTheme,
+            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+            keyboardActions = KeyboardActions(onDone = { focusManager.clearFocus() })
         )
         Spacer(Modifier.height(10.dp))
         Box(

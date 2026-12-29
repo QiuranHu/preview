@@ -155,6 +155,7 @@ data class PreviewSettings(
     val sidebarHighlightColor: SidebarHighlightColor = SidebarHighlightColor.BLUE,
     val toastFeedbackLevel: ToastFeedbackLevel = ToastFeedbackLevel.ESSENTIAL,
     val showReadingProgressBar: Boolean = false,
+    val fullSizeFolderCard: Boolean = true,
     val homeSidebarDefaultOpen: Boolean = true,
     val startupHomeTab: StartupHomeTab = StartupHomeTab.RECENTS,
     val enableCustomSort: Boolean = true,
@@ -202,6 +203,7 @@ class PreviewSettingsStore(context: Context) {
             else -> null
         }
         val showProgress = prefs.getBoolean("show_reading_progress_bar", false)
+        val fullSizeFolder = prefs.getBoolean("full_size_folder_card", true)
         val homeSidebarOpen = prefs.getBoolean("home_sidebar_default_open", true)
         val startupTab = runCatching {
             StartupHomeTab.valueOf(prefs.getString("startup_home_tab", StartupHomeTab.RECENTS.name)!!)
@@ -221,6 +223,7 @@ class PreviewSettingsStore(context: Context) {
             sidebarHighlightColor = color,
             toastFeedbackLevel = toastLevel,
             showReadingProgressBar = showProgress,
+            fullSizeFolderCard = fullSizeFolder,
             homeSidebarDefaultOpen = homeSidebarOpen,
             startupHomeTab = startupTab,
             enableCustomSort = customSortEnabled,
@@ -253,6 +256,11 @@ class PreviewSettingsStore(context: Context) {
     fun setShowReadingProgressBar(show: Boolean) {
         prefs.edit().putBoolean("show_reading_progress_bar", show).apply()
         _settings.update { it.copy(showReadingProgressBar = show) }
+    }
+
+    fun setFullSizeFolderCard(enabled: Boolean) {
+        prefs.edit().putBoolean("full_size_folder_card", enabled).apply()
+        _settings.update { it.copy(fullSizeFolderCard = enabled) }
     }
 
     fun setHomeSidebarDefaultOpen(open: Boolean) {
@@ -648,6 +656,7 @@ fun PreviewSettingsPage(
     onSelectColor: (SidebarHighlightColor) -> Unit,
     onSelectToastLevel: (ToastFeedbackLevel) -> Unit,
     onToggleReadingProgressBar: (Boolean) -> Unit = {},
+    onToggleFullSizeFolderCard: (Boolean) -> Unit = {},
     onToggleHomeSidebarDefault: (Boolean) -> Unit = {},
     onSelectStartupHomeTab: (StartupHomeTab) -> Unit = {},
     onToggleCustomSort: (Boolean) -> Unit = {},
@@ -933,6 +942,22 @@ fun PreviewSettingsPage(
                         AppleSwitch(
                             checked = settings.showReadingProgressBar,
                             onCheckedChange = onToggleReadingProgressBar,
+                            darkTheme = darkTheme
+                        )
+                    }
+
+                    SettingsInsetDivider(dividerColor)
+
+                    SettingsPreferenceRow(
+                        title = if (s.isEn) "Full-Size Folder Cards" else "等大文件夹卡片",
+                        subtitle = if (s.isEn) "Match folder size to PDF covers; turn off to use classic folder icon" else "使用与 PDF 封面等大的档案夹卡片；关闭则使用经典文件夹图标",
+                        isWide = isWide,
+                        primaryText = primaryText,
+                        secondaryText = secondaryText
+                    ) {
+                        AppleSwitch(
+                            checked = settings.fullSizeFolderCard,
+                            onCheckedChange = onToggleFullSizeFolderCard,
                             darkTheme = darkTheme
                         )
                     }

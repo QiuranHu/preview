@@ -136,6 +136,7 @@ fun LibraryScreen(
     onSelectHighlightColor: (SidebarHighlightColor) -> Unit = {},
     onSelectToastLevel: (ToastFeedbackLevel) -> Unit = {},
     onToggleReadingProgressBar: (Boolean) -> Unit = {},
+    onToggleFullSizeFolderCard: (Boolean) -> Unit = {},
     onToggleHomeSidebarDefault: (Boolean) -> Unit = {},
     onSelectStartupHomeTab: (StartupHomeTab) -> Unit = {},
     onToggleCustomSort: (Boolean) -> Unit = {},
@@ -148,11 +149,12 @@ fun LibraryScreen(
     onToggleGrid: (Boolean) -> Unit,
     onSelectSort: (LibrarySort) -> Unit,
     onMoveBookCustomOrder: (String, Int) -> Unit = { _, _ -> },
-    onCreateVirtualFolder: (String) -> Unit = {},
+    onCreateVirtualFolder: (String, String?) -> Unit = { _, _ -> },
     onRenameVirtualFolder: (String, String) -> Unit = { _, _ -> },
     onDeleteVirtualFolder: (String) -> Unit = {},
     onOpenVirtualFolder: (String?) -> Unit = {},
     onToggleBookInVirtualFolder: (String, String) -> Unit = { _, _ -> },
+    onSetVirtualFolderBooks: (String, Set<String>) -> Unit = { _, _ -> },
     onRemoveBookFromVirtualFolder: (String, String) -> Unit = { _, _ -> },
     onNavigateDeviceDir: (File) -> Unit = {},
     onNavigateDeviceUp: () -> Boolean = { false },
@@ -176,7 +178,9 @@ fun LibraryScreen(
     var showSortMenu by remember { mutableStateOf(false) }
     var showSettingsPage by remember { mutableStateOf(false) }
     var showCreateFolderDialog by remember { mutableStateOf(false) }
+    var createFolderInitialBookId by remember { mutableStateOf<String?>(null) }
     var renamingFolder by remember { mutableStateOf<VirtualFolder?>(null) }
+    var deletingFolder by remember { mutableStateOf<VirtualFolder?>(null) }
     var managingFolderId by remember { mutableStateOf<String?>(null) }
     var portraitSearchExpanded by remember { mutableStateOf(false) }
     var sidebarVisible by remember { mutableStateOf(settings.homeSidebarDefaultOpen) }
@@ -267,11 +271,18 @@ fun LibraryScreen(
                             onOpenPdfFile = onOpenDevicePdfFile
                         )
                     } else {
-                        val rootFolders = emptyList<VirtualFolder>()
+                        val rootFolders = if (activeVirtualFolder == null) state.virtualFolders else emptyList()
                         val validLibraryIds = remember(state.allLibraryBooks) { state.allLibraryBooks.map { it.id }.toSet() }
                         val booksById = remember(state.allLibraryBooks) { state.allLibraryBooks.associateBy { it.id } }
 
-                        if (state.books.isEmpty() && rootFolders.isEmpty() && !state.isImporting) {
+                        if (!state.isLibraryLoaded && state.books.isEmpty() && rootFolders.isEmpty()) {
+                            Box(
+                                modifier = Modifier.fillMaxSize(),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                AppleSpinner(modifier = Modifier.size(24.dp), color = secondaryText)
+                            }
+                        } else if (state.books.isEmpty() && rootFolders.isEmpty() && !state.isImporting) {
                             if (activeVirtualFolder != null) {
                                 Column(
                                     modifier = Modifier
@@ -294,11 +305,14 @@ fun LibraryScreen(
                                     }
                                     VirtualFolderHeaderBar(
                                         folderName = activeVirtualFolder.name,
+                                        itemCount = 0,
                                         darkTheme = darkTheme,
                                         primaryText = primaryText,
                                         secondaryText = secondaryText,
                                         onBackToFolders = { onOpenVirtualFolder(null) },
-                                        onManageDocsClick = { managingFolderId = activeVirtualFolder.id }
+                                        onManageDocsClick = { managingFolderId = activeVirtualFolder.id },
+                                        onRenameFolder = { renamingFolder = activeVirtualFolder },
+                                        onDeleteFolder = { deletingFolder = activeVirtualFolder }
                                     )
                                     Box(modifier = Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
                                         Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -353,7 +367,11 @@ fun LibraryScreen(
                                     darkTheme = darkTheme,
                                     primaryText = primaryText,
                                     secondaryText = secondaryText,
-                                    onImportPdfClick = onImportPdfClick
+                                    onImportPdfClick = onImportPdfClick,
+                                    onCreateFolderClick = {
+                                        createFolderInitialBookId = null
+                                        showCreateFolderDialog = true
+                                    }
                                 )
                             }
                         } else if (state.isGridView) {
@@ -385,8 +403,8 @@ fun LibraryScreen(
                                 if (!isLandscapeSplit) {
                                     item(span = { GridItemSpan(maxLineSpan) }, key = "portrait_title") {
                                         PortraitLargeHeader(
-                                            title = sectionTitle,
-                                            count = state.books.size,
+                                            title = activeVirtualFolder?.name ?: sectionTitle,
+                                            count = rootFolders.size + state.books.size,
                                             primaryText = primaryText,
                                             secondaryText = secondaryText
                                         )
@@ -396,11 +414,14 @@ fun LibraryScreen(
                                     item(span = { GridItemSpan(maxLineSpan) }, key = "vfolder_header") {
                                         VirtualFolderHeaderBar(
                                             folderName = activeVirtualFolder.name,
+                                            itemCount = state.books.size,
                                             darkTheme = darkTheme,
                                             primaryText = primaryText,
                                             secondaryText = secondaryText,
                                             onBackToFolders = { onOpenVirtualFolder(null) },
-                                            onManageDocsClick = { managingFolderId = activeVirtualFolder.id }
+                                            onManageDocsClick = { managingFolderId = activeVirtualFolder.id },
+                                            onRenameFolder = { renamingFolder = activeVirtualFolder },
+                                            onDeleteFolder = { deletingFolder = activeVirtualFolder }
                                         )
                                     }
                                 }
@@ -421,14 +442,16 @@ fun LibraryScreen(
                                             folder = folder,
                                             itemCount = folderBooks.size,
                                             previewBooks = folderBooks,
+                                            fullSizeCard = settings.fullSizeFolderCard,
                                             isDropTarget = hoveredFolderId == folder.id,
                                             dropPulseNonce = folderDropPulse[folder.id] ?: 0,
                                             darkTheme = darkTheme,
                                             primaryText = primaryText,
                                             secondaryText = secondaryText,
                                             onOpenFolder = { onOpenVirtualFolder(folder.id) },
+                                            onManageDocs = { managingFolderId = folder.id },
                                             onRenameFolder = { renamingFolder = folder },
-                                            onDeleteFolder = { onDeleteVirtualFolder(folder.id) }
+                                            onDeleteFolder = { deletingFolder = folder }
                                         )
                                     }
                                 }
@@ -604,7 +627,7 @@ fun LibraryScreen(
                                                 if (externalContextMenuBookId == book.id) externalContextMenuBookId = null
                                             },
                                             dragModifier = gridDragModifier,
-                                            showFolderActions = false,
+                                            showFolderActions = true,
                                             virtualFolders = state.virtualFolders,
                                             activeVirtualFolder = activeVirtualFolder,
                                             darkTheme = darkTheme,
@@ -612,6 +635,12 @@ fun LibraryScreen(
                                             secondaryText = secondaryText,
                                             onClick = { onOpenBook(book) },
                                             onToggleInFolder = { fid -> onToggleBookInVirtualFolder(fid, book.id) },
+                                            onCreateFolderWithBook = if (activeVirtualFolder == null) {
+                                                {
+                                                    createFolderInitialBookId = book.id
+                                                    showCreateFolderDialog = true
+                                                }
+                                            } else null,
                                             onRemoveFromActiveFolder = activeVirtualFolder?.let { f ->
                                                 { onRemoveBookFromVirtualFolder(f.id, book.id) }
                                             },
@@ -656,11 +685,14 @@ fun LibraryScreen(
                                     if (activeVirtualFolder != null) {
                                         VirtualFolderHeaderBar(
                                             folderName = activeVirtualFolder.name,
+                                            itemCount = state.books.size,
                                             darkTheme = darkTheme,
                                             primaryText = primaryText,
                                             secondaryText = secondaryText,
                                             onBackToFolders = { onOpenVirtualFolder(null) },
-                                            onManageDocsClick = { managingFolderId = activeVirtualFolder.id }
+                                            onManageDocsClick = { managingFolderId = activeVirtualFolder.id },
+                                            onRenameFolder = { renamingFolder = activeVirtualFolder },
+                                            onDeleteFolder = { deletingFolder = activeVirtualFolder }
                                         )
                                         Spacer(Modifier.height(6.dp))
                                     }
@@ -693,8 +725,9 @@ fun LibraryScreen(
                                             primaryText = primaryText,
                                             secondaryText = secondaryText,
                                             onOpenFolder = { onOpenVirtualFolder(folder.id) },
+                                            onManageDocs = { managingFolderId = folder.id },
                                             onRenameFolder = { renamingFolder = folder },
-                                            onDeleteFolder = { onDeleteVirtualFolder(folder.id) }
+                                            onDeleteFolder = { deletingFolder = folder }
                                         )
                                         AppleHairlineDivider(
                                             darkTheme = darkTheme,
@@ -865,7 +898,7 @@ fun LibraryScreen(
                                                 if (externalListMenuBookId == book.id) externalListMenuBookId = null
                                             },
                                             dragModifier = listDragModifier,
-                                            showFolderActions = false,
+                                            showFolderActions = true,
                                             virtualFolders = state.virtualFolders,
                                             activeVirtualFolder = activeVirtualFolder,
                                             isLandscape = isLandscapeSplit,
@@ -874,6 +907,12 @@ fun LibraryScreen(
                                             secondaryText = secondaryText,
                                             onClick = { onOpenBook(book) },
                                             onToggleInFolder = { fid -> onToggleBookInVirtualFolder(fid, book.id) },
+                                            onCreateFolderWithBook = if (activeVirtualFolder == null) {
+                                                {
+                                                    createFolderInitialBookId = book.id
+                                                    showCreateFolderDialog = true
+                                                }
+                                            } else null,
                                             onRemoveFromActiveFolder = activeVirtualFolder?.let { f ->
                                                 { onRemoveBookFromVirtualFolder(f.id, book.id) }
                                             },
@@ -1253,6 +1292,18 @@ fun LibraryScreen(
                                         darkTheme = darkTheme,
                                         onClick = { showAddMenu = false; onImportPdfClick() }
                                     )
+                                    if (state.section == LibrarySection.RECENTS && activeVirtualFolder == null) {
+                                        AppleMenuItem(
+                                            leadingIcon = { AppleIcon(SfSymbols.FolderPlus, null, tint = primaryText, modifier = Modifier.size(19.dp)) },
+                                            text = if (s.isEn) "New Folder" else "新建文件夹",
+                                            darkTheme = darkTheme,
+                                            onClick = {
+                                                showAddMenu = false
+                                                createFolderInitialBookId = null
+                                                showCreateFolderDialog = true
+                                            }
+                                        )
+                                    }
                                     AppleHairlineDivider(darkTheme, modifier = Modifier.padding(vertical = 3.dp))
                                     AppleMenuItem(
                                         text = s.sortRecent,
@@ -1510,6 +1561,7 @@ fun LibraryScreen(
                 onSelectColor = onSelectHighlightColor,
                 onSelectToastLevel = onSelectToastLevel,
                 onToggleReadingProgressBar = onToggleReadingProgressBar,
+                onToggleFullSizeFolderCard = onToggleFullSizeFolderCard,
                 onToggleHomeSidebarDefault = onToggleHomeSidebarDefault,
                 onSelectStartupHomeTab = onSelectStartupHomeTab,
                 onToggleCustomSort = onToggleCustomSort,
@@ -1521,11 +1573,21 @@ fun LibraryScreen(
 
         if (showCreateFolderDialog) {
             FolderNameDialog(
-                title = if (s.isEn) "New Folder" else "新建文件夹",
+                title = if (createFolderInitialBookId != null) {
+                    if (s.isEn) "New Folder with Document" else "新建文件夹并移入"
+                } else {
+                    if (s.isEn) "New Folder" else "新建文件夹"
+                },
                 confirmLabel = if (s.isEn) "Create" else "创建",
                 darkTheme = darkTheme,
-                onConfirm = { onCreateVirtualFolder(it) },
-                onDismiss = { showCreateFolderDialog = false }
+                onConfirm = {
+                    onCreateVirtualFolder(it, createFolderInitialBookId)
+                    createFolderInitialBookId = null
+                },
+                onDismiss = {
+                    createFolderInitialBookId = null
+                    showCreateFolderDialog = false
+                }
             )
         }
         val toRename = renamingFolder
@@ -1539,20 +1601,31 @@ fun LibraryScreen(
                 onDismiss = { renamingFolder = null }
             )
         }
+        val toDelete = deletingFolder
+        if (toDelete != null) {
+            val validIds = remember(state.allLibraryBooks) { state.allLibraryBooks.map { it.id }.toSet() }
+            DeleteFolderConfirmDialog(
+                folderName = toDelete.name,
+                itemCount = toDelete.bookIds.count { it in validIds },
+                darkTheme = darkTheme,
+                onConfirmDelete = {
+                    deletingFolder = null
+                    onDeleteVirtualFolder(toDelete.id)
+                },
+                onDismiss = { deletingFolder = null }
+            )
+        }
         val managingFolder = remember(state.virtualFolders, managingFolderId) {
             state.virtualFolders.firstOrNull { it.id == managingFolderId }
         }
         if (managingFolder != null) {
             ManageFolderBooksDialog(
                 folder = managingFolder,
+                allFolders = state.virtualFolders,
                 allBooks = state.allLibraryBooks,
                 darkTheme = darkTheme,
                 onApplySelectedBooks = { nextIds ->
-                    val currentIds = managingFolder.bookIds.toSet()
-                    val toAdd = nextIds - currentIds
-                    val toRemove = currentIds - nextIds
-                    toAdd.forEach { bid -> onToggleBookInVirtualFolder(managingFolder.id, bid) }
-                    toRemove.forEach { bid -> onRemoveBookFromVirtualFolder(managingFolder.id, bid) }
+                    onSetVirtualFolderBooks(managingFolder.id, nextIds)
                 },
                 onDismiss = { managingFolderId = null }
             )
@@ -1777,6 +1850,7 @@ private fun PurePaperBookItem(
     secondaryText: Color,
     onClick: () -> Unit,
     onToggleInFolder: (String) -> Unit = {},
+    onCreateFolderWithBook: (() -> Unit)? = null,
     onRemoveFromActiveFolder: (() -> Unit)? = null,
     onDelete: () -> Unit
 ) {
@@ -1948,7 +2022,7 @@ private fun PurePaperBookItem(
                     darkTheme = darkTheme,
                     onClick = { dismissMenu(); onRemoveFromActiveFolder() }
                 )
-            } else if (showFolderActions && virtualFolders.isNotEmpty()) {
+            } else if (showFolderActions && (virtualFolders.isNotEmpty() || onCreateFolderWithBook != null)) {
                 AppleHairlineDivider(darkTheme, modifier = Modifier.padding(vertical = 3.dp))
                 virtualFolders.forEach { vf ->
                     val inFolder = book.id in vf.bookIds
@@ -1961,6 +2035,14 @@ private fun PurePaperBookItem(
                         },
                         darkTheme = darkTheme,
                         onClick = { dismissMenu(); onToggleInFolder(vf.id) }
+                    )
+                }
+                if (onCreateFolderWithBook != null) {
+                    AppleMenuItem(
+                        leadingIcon = { AppleIcon(SfSymbols.FolderPlus, null, tint = primaryText, modifier = Modifier.size(17.dp)) },
+                        text = if (ctxS.isEn) "New Folder with Document" else "新建文件夹并移入",
+                        darkTheme = darkTheme,
+                        onClick = { dismissMenu(); onCreateFolderWithBook() }
                     )
                 }
             }
@@ -2042,6 +2124,7 @@ private fun FinderAppleListRow(
     secondaryText: Color,
     onClick: () -> Unit,
     onToggleInFolder: (String) -> Unit = {},
+    onCreateFolderWithBook: (() -> Unit)? = null,
     onRemoveFromActiveFolder: (() -> Unit)? = null,
     onDelete: () -> Unit
 ) {
@@ -2206,7 +2289,7 @@ private fun FinderAppleListRow(
                     darkTheme = darkTheme,
                     onClick = { dismissMenu(); onRemoveFromActiveFolder() }
                 )
-            } else if (showFolderActions && virtualFolders.isNotEmpty()) {
+            } else if (showFolderActions && (virtualFolders.isNotEmpty() || onCreateFolderWithBook != null)) {
                 AppleHairlineDivider(darkTheme, modifier = Modifier.padding(vertical = 3.dp))
                 virtualFolders.forEach { vf ->
                     val inFolder = book.id in vf.bookIds
@@ -2219,6 +2302,14 @@ private fun FinderAppleListRow(
                         },
                         darkTheme = darkTheme,
                         onClick = { dismissMenu(); onToggleInFolder(vf.id) }
+                    )
+                }
+                if (onCreateFolderWithBook != null) {
+                    AppleMenuItem(
+                        leadingIcon = { AppleIcon(SfSymbols.FolderPlus, null, tint = primaryText, modifier = Modifier.size(17.dp)) },
+                        text = if (listS.isEn) "New Folder with Document" else "新建文件夹并移入",
+                        darkTheme = darkTheme,
+                        onClick = { dismissMenu(); onCreateFolderWithBook() }
                     )
                 }
             }
@@ -2239,7 +2330,8 @@ private fun EmptyLibraryView(
     darkTheme: Boolean,
     primaryText: Color,
     secondaryText: Color,
-    onImportPdfClick: () -> Unit
+    onImportPdfClick: () -> Unit,
+    onCreateFolderClick: () -> Unit = {}
 ) {
     val s = appStrings()
     Column(
@@ -2258,15 +2350,32 @@ private fun EmptyLibraryView(
         Spacer(Modifier.height(6.dp))
         AppleText(s.noDocumentsHint, color = secondaryText, fontSize = 13.sp)
         Spacer(Modifier.height(22.dp))
-        LiquidGlassPill(
-            modifier = Modifier.clickable(onClick = onImportPdfClick),
-            darkTheme = darkTheme,
-            height = 40.dp,
-            horizontalPadding = 18.dp
-        ) {
-            AppleIcon(SfSymbols.Plus, null, tint = PreviewColors.AppleBlue, modifier = Modifier.size(16.dp))
-            Spacer(Modifier.width(6.dp))
-            AppleText(s.openPdf, color = PreviewColors.AppleBlue, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            LiquidGlassPill(
+                modifier = Modifier.clickable(onClick = onImportPdfClick),
+                darkTheme = darkTheme,
+                height = 40.dp,
+                horizontalPadding = 18.dp
+            ) {
+                AppleIcon(SfSymbols.Plus, null, tint = PreviewColors.AppleBlue, modifier = Modifier.size(16.dp))
+                Spacer(Modifier.width(6.dp))
+                AppleText(s.openPdf, color = PreviewColors.AppleBlue, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+            }
+            LiquidGlassPill(
+                modifier = Modifier.clickable(onClick = onCreateFolderClick),
+                darkTheme = darkTheme,
+                height = 40.dp,
+                horizontalPadding = 18.dp
+            ) {
+                AppleIcon(SfSymbols.FolderPlus, null, tint = primaryText, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(6.dp))
+                AppleText(
+                    text = if (s.isEn) "New Folder" else "新建文件夹",
+                    color = primaryText,
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.Medium
+                )
+            }
         }
     }
 }

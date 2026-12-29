@@ -6,8 +6,13 @@ import android.graphics.Bitmap
 import android.net.Uri
 import android.provider.OpenableColumns
 import androidx.documentfile.provider.DocumentFile
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.FileOutputStream
@@ -20,9 +25,17 @@ class BookLibraryRepository(private val context: Context) {
     private val bookmarkDao = db.bookmarkDao()
     private val signatureDao = db.signatureDao()
     private val folderDao = db.watchedFolderDao()
+    private val preloadScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     val booksDir: File by lazy { File(context.filesDir, "books").apply { mkdirs() } }
     val coversDir: File by lazy { File(context.filesDir, "covers").apply { mkdirs() } }
+
+    /**
+     * Eagerly preloads all library books as soon as the repository is created in Application.onCreate().
+     * `null` indicates the first database read is still in flight; non-null indicates loaded data.
+     */
+    val booksState: StateFlow<List<BookEntity>?> = bookDao.observeAllBooks()
+        .stateIn(preloadScope, SharingStarted.Eagerly, null)
 
     fun observeBooks(): Flow<List<BookEntity>> = bookDao.observeAllBooks()
     fun observeFolders(): Flow<List<WatchedFolderEntity>> = folderDao.observeAll()

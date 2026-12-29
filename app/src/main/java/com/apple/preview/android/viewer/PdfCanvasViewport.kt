@@ -19,6 +19,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.calculateCentroid
 import androidx.compose.foundation.gestures.calculateCentroidSize
 import androidx.compose.foundation.gestures.calculatePan
 import androidx.compose.foundation.gestures.calculateZoom
@@ -85,7 +86,13 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.nativeCanvas
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.PointerId
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.unit.Density
+import kotlin.math.abs
+import kotlin.math.hypot
+import kotlin.math.roundToInt
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -106,6 +113,90 @@ import com.apple.preview.pdfengine.PdfLinkTarget
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.firstOrNull
 import kotlinx.coroutines.launch
+
+private data class DoubleTapFocusState(
+    val itemIndex: Int,
+    val baseItemHeightPx: Float,
+    val baseItemScaleWidthPx: Float,
+    val startZoom: Float,
+    val targetZoom: Float,
+    val startPointYInList: Float,
+    val ny: Float,
+    val visibleHeights: Map<Int, Float>
+)
+
+private data class ViewportZoomMetrics(
+    val contentWidthPx: Float,
+    val itemScaleWidthPx: Float,
+    val maxPanPx: Float,
+    val maxEffectiveZoom: Float,
+    val singlePageHeightPx: Float
+)
+
+private fun computeViewportZoomMetrics(
+    zoom: Float,
+    viewportW: Float,
+    viewportH: Float,
+    density: Density,
+    viewMode: PdfViewMode,
+    topPadPx: Float,
+    pageAspect: Float
+): ViewportZoomMetrics {
+    val safeViewportW = viewportW.coerceAtLeast(1f)
+    val safeViewportH = viewportH.coerceAtLeast(1f)
+    return when (viewMode) {
+        PdfViewMode.CONTINUOUS -> {
+            val viewportWDp = with(density) { safeViewportW.toDp() }
+            val horizontalMarginPx = with(density) { (if (viewportWDp < 900.dp) 18.dp else 36.dp).toPx() }
+            val basePageWidthPx = (safeViewportW - horizontalMarginPx)
+                .coerceAtMost(with(density) { 840.dp.toPx() })
+                .coerceAtLeast(1f)
+            val maxW = safeViewportW * 3.5f
+            val scaledW = (basePageWidthPx * zoom).coerceAtMost(maxW)
+            ViewportZoomMetrics(
+                contentWidthPx = scaledW,
+                itemScaleWidthPx = scaledW,
+                maxPanPx = ((scaledW - safeViewportW) / 2f).coerceAtLeast(0f),
+                maxEffectiveZoom = (maxW / basePageWidthPx).coerceIn(1.5f, 4.5f),
+                singlePageHeightPx = 0f
+            )
+        }
+        PdfViewMode.TWO_PAGE -> {
+            val marginPx = with(density) { 36.dp.toPx() }
+            val maxBaseSingle = with(density) { 540.dp.toPx() }
+            val baseSingleW = ((safeViewportW - marginPx) / 2f).coerceAtMost(maxBaseSingle).coerceAtLeast(1f)
+            val maxSingleW = safeViewportW * 2.2f
+            val singleW = (baseSingleW * zoom).coerceAtMost(maxSingleW)
+            val gapPx = with(density) { 10.dp.toPx() }
+            val totalSpreadW = singleW * 2f + gapPx
+            ViewportZoomMetrics(
+                contentWidthPx = totalSpreadW,
+                itemScaleWidthPx = singleW,
+                maxPanPx = ((totalSpreadW - safeViewportW) / 2f).coerceAtLeast(0f),
+                maxEffectiveZoom = (maxSingleW / baseSingleW).coerceIn(1.5f, 4.5f),
+                singlePageHeightPx = 0f
+            )
+        }
+        PdfViewMode.SINGLE -> {
+            val availHPx = (safeViewportH - topPadPx - with(density) { 32.dp.toPx() }).coerceAtLeast(with(density) { 240.dp.toPx() })
+            val clampedAspect = pageAspect.coerceIn(0.45f, 2.2f)
+            val fitBaseW = minOf(
+                (safeViewportW - with(density) { 112.dp.toPx() }).coerceAtMost(with(density) { 760.dp.toPx() }),
+                availHPx * clampedAspect
+            ).coerceAtLeast(1f)
+            val maxW = safeViewportW * 3.5f
+            val singleW = (fitBaseW * zoom).coerceAtMost(maxW)
+            val cardAspect = pageAspect.coerceIn(0.35f, 2.5f)
+            ViewportZoomMetrics(
+                contentWidthPx = singleW,
+                itemScaleWidthPx = singleW,
+                maxPanPx = ((singleW - safeViewportW) / 2f).coerceAtLeast(0f),
+                maxEffectiveZoom = (maxW / fitBaseW).coerceIn(1.5f, 4.5f),
+                singlePageHeightPx = singleW / cardAspect
+            )
+        }
+    }
+}
 
 @Composable
 fun PdfCanvasViewport(
@@ -143,28 +234,56 @@ fun PdfCanvasViewport(
     var panOffsetX by remember { mutableFloatStateOf(0f) }
     var currentMaxPanPx by remember { mutableFloatStateOf(0f) }
     var isPinching by remember { mutableStateOf(false) }
+    var livePinchZoom by remember { mutableFloatStateOf(state.zoomScale) }
+    var overlayDragging by remember { mutableStateOf(false) }
+    val singleVScroll = rememberScrollState()
+    var pendingSingleScrollY by remember { mutableStateOf<Int?>(null) }
+    var doubleTapFocus by remember { mutableStateOf<DoubleTapFocusState?>(null) }
     var showZoomHud by remember { mutableStateOf(false) }
     var lastZoomHudValue by remember { mutableFloatStateOf(state.zoomScale) }
     var settledZoom by remember { mutableFloatStateOf(state.zoomScale) }
     var hasRestoredInitial by remember(state.book?.id) { mutableStateOf(false) }
-    val latestZoomScale by rememberUpdatedState(state.zoomScale)
+    val latestState by rememberUpdatedState(state)
+    val latestTopPadding by rememberUpdatedState(topPadding)
     val latestOnZoomChange by rememberUpdatedState(onZoomChange)
     val latestOnCanvasInteract by rememberUpdatedState(onCanvasInteract)
+    val latestOverlayDragging by rememberUpdatedState(overlayDragging)
 
-    // Smooth Apple spring zoom when double-tapping or tapping +/-; instant tracking when pinching
+    LaunchedEffect(state.zoomScale, isPinching) {
+        if (!isPinching) {
+            livePinchZoom = state.zoomScale
+        }
+    }
+
+    // Smooth Apple spring zoom when double-tapping or tapping +/-; instant zero-lag tracking when pinching
     val smoothZoom by animateFloatAsState(
-        targetValue = state.zoomScale,
+        targetValue = if (isPinching) livePinchZoom else state.zoomScale,
         animationSpec = if (isPinching) androidx.compose.animation.core.snap() else PreviewMotion.appleSpring(),
         label = "smoothZoom"
     )
+    val displayZoom = if (isPinching) livePinchZoom else smoothZoom
+    val latestDisplayZoom by rememberUpdatedState(displayZoom)
+
+    // Apply deferred SINGLE-mode scroll once ScrollState.maxValue reflects the newly zoomed page height
+    LaunchedEffect(pendingSingleScrollY, singleVScroll.maxValue) {
+        val target = pendingSingleScrollY ?: return@LaunchedEffect
+        if (target == 0 || singleVScroll.maxValue >= target) {
+            singleVScroll.scrollTo(target.coerceIn(0, singleVScroll.maxValue))
+            pendingSingleScrollY = null
+        } else if (!isPinching && singleVScroll.maxValue > 0) {
+            singleVScroll.scrollTo(target.coerceIn(0, singleVScroll.maxValue))
+            pendingSingleScrollY = null
+        }
+    }
 
     // Debounce Hi-DPI PDFium bitmap re-render so pinching stays locked at 60-120fps, then snaps razor-sharp!
-    LaunchedEffect(state.zoomScale) {
-        if (kotlin.math.abs(state.zoomScale - lastZoomHudValue) > 0.015f) {
-            lastZoomHudValue = state.zoomScale
+    LaunchedEffect(displayZoom, isPinching) {
+        if (abs(displayZoom - lastZoomHudValue) > 0.015f) {
+            lastZoomHudValue = displayZoom
             showZoomHud = true
         }
-        delay(170)
+        if (isPinching) return@LaunchedEffect
+        delay(140)
         settledZoom = state.zoomScale
         delay(950)
         showZoomHud = false
@@ -238,47 +357,289 @@ fun PdfCanvasViewport(
             .fillMaxSize()
             .clipToBounds()
             .background(canvasBg)
-            // 120fps non-restarting 2-finger pinch & zoomed pan (NEVER cancels mid-pinch and NEVER fights 1-finger scroll!)
+            // 120fps focal-point-locked 2-finger pinch zoom & pan (intercepted at Initial pass so LazyColumn never fights or drifts!)
             .pointerInput(state.activeTool) {
-                if (state.activeTool == MarkupTool.NONE) {
-                    awaitEachGesture {
-                        awaitFirstDown(requireUnconsumed = false)
-                        latestOnCanvasInteract()
-                        var currentScale = latestZoomScale
-                        var gestureZoomed = false
-                        do {
-                            val event = awaitPointerEvent()
-                            val pressed = event.changes.count { it.pressed }
-                            if (pressed >= 2) {
-                                isPinching = true
-                                gestureZoomed = true
-                                val zoomChange = event.calculateZoom()
-                                val panChange = event.calculatePan()
-                                if (kotlin.math.abs(zoomChange - 1f) > 0.002f) {
-                                    currentScale = (currentScale * zoomChange).coerceIn(0.6f, 4.5f)
-                                    latestOnZoomChange(currentScale)
+                if (state.activeTool != MarkupTool.NONE) return@pointerInput
+                val spacingPx = with(density) { 14.dp.toPx() }
+                val touchSlop = viewConfiguration.touchSlop
+                awaitEachGesture {
+                    awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+                    latestOnCanvasInteract()
+                    var currentScale = latestDisplayZoom
+                    var gestureZoomed = false
+                    var singlePanStarted = false
+                    var singleDragAccumX = 0f
+                    var singleDragAccumY = 0f
+
+                    // Document anchor captured at pinch start (or whenever active 2+ finger set changes)
+                    var activePinchIds: Set<PointerId> = emptySet()
+                    var prevPinchSpan = 0f
+                    var anchorItemScaleWidthPx = 1f
+                    var anchorDocX = 0f
+                    var anchorItemIndex = -1
+                    var anchorItemHeightPx = 1f
+                    var anchorItemFracY = 0.5f
+                    var anchorItemExtraGapPx = 0f
+                    var anchorVisibleHeights: Map<Int, Float> = emptyMap()
+                    var anchorSinglePageHeightPx = 1f
+                    var anchorSingleFracY = 0.5f
+
+                    fun computeTrueCentroid(changes: List<androidx.compose.ui.input.pointer.PointerInputChange>): Offset {
+                        var sx = 0f
+                        var sy = 0f
+                        changes.forEach { ch ->
+                            sx += ch.position.x
+                            sy += ch.position.y
+                        }
+                        return Offset(sx / changes.size, sy / changes.size)
+                    }
+
+                    fun computeSpan(changes: List<androidx.compose.ui.input.pointer.PointerInputChange>, center: Offset): Float {
+                        var total = 0f
+                        changes.forEach { ch ->
+                            total += hypot(ch.position.x - center.x, ch.position.y - center.y)
+                        }
+                        return total / changes.size
+                    }
+
+                    fun captureAnchor(centroid: Offset, scale: Float) {
+                        val st = latestState
+                        val topPadPx = with(density) { latestTopPadding.toPx() }
+                        val metrics = computeViewportZoomMetrics(
+                            zoom = scale,
+                            viewportW = size.width.toFloat(),
+                            viewportH = size.height.toFloat(),
+                            density = density,
+                            viewMode = st.viewMode,
+                            topPadPx = topPadPx,
+                            pageAspect = st.currentPageSize.aspectRatio
+                        )
+                        val contentW = metrics.contentWidthPx.coerceAtLeast(1f)
+                        anchorItemScaleWidthPx = metrics.itemScaleWidthPx.coerceAtLeast(1f)
+                        val clampedPan = panOffsetX.coerceIn(-metrics.maxPanPx, metrics.maxPanPx)
+                        val viewportCenterX = size.width / 2f
+                        anchorDocX = (centroid.x - viewportCenterX - clampedPan) / contentW
+
+                        if (st.viewMode == PdfViewMode.SINGLE) {
+                            val singleTopPadPx = topPadPx + with(density) { 10.dp.toPx() }
+                            val singleBottomPadPx = with(density) { 18.dp.toPx() }
+                            val singleViewportH = (size.height - singleTopPadPx - singleBottomPadPx).coerceAtLeast(1f)
+                            anchorSinglePageHeightPx = metrics.singlePageHeightPx.coerceAtLeast(1f)
+                            val cardTopY = singleTopPadPx + if (anchorSinglePageHeightPx <= singleViewportH) {
+                                (singleViewportH - anchorSinglePageHeightPx) / 2f
+                            } else {
+                                -singleVScroll.value.toFloat()
+                            }
+                            anchorSingleFracY = (centroid.y - cardTopY) / anchorSinglePageHeightPx
+                        } else {
+                            val layoutInfo = listState.layoutInfo
+                            val items = layoutInfo.visibleItemsInfo
+                            if (items.isNotEmpty()) {
+                                val yInList = centroid.y - layoutInfo.beforeContentPadding
+                                val targetItem = items.firstOrNull { yInList >= it.offset && yInList <= it.offset + it.size }
+                                    ?: items.minByOrNull { item ->
+                                        when {
+                                            yInList < item.offset -> item.offset - yInList
+                                            yInList > item.offset + item.size -> yInList - (item.offset + item.size)
+                                            else -> 0f
+                                        }
+                                    }
+                                if (targetItem != null && targetItem.size > 0) {
+                                    anchorItemIndex = targetItem.index
+                                    anchorItemHeightPx = targetItem.size.toFloat()
+                                    val rawOffsetInItem = yInList - targetItem.offset
+                                    val clampedOffset = rawOffsetInItem.coerceIn(0f, anchorItemHeightPx)
+                                    anchorItemFracY = clampedOffset / anchorItemHeightPx
+                                    anchorItemExtraGapPx = rawOffsetInItem - clampedOffset
+                                    anchorVisibleHeights = items.associate { it.index to it.size.toFloat().coerceAtLeast(1f) }
+                                } else {
+                                    anchorItemIndex = -1
                                 }
-                                val dynamicMaxPan = maxOf(currentMaxPanPx, (size.width * (currentScale - 1f) * 0.5f).coerceAtLeast(0f))
-                                panOffsetX = if (currentScale > 1.02f && dynamicMaxPan > 0f) {
-                                    (panOffsetX + panChange.x).coerceIn(-dynamicMaxPan, dynamicMaxPan)
-                                } else 0f
-                                event.changes.forEach { it.consume() }
-                            } else if (pressed == 1 && !gestureZoomed && currentMaxPanPx > 2f) {
-                                val panChange = event.calculatePan()
-                                if (kotlin.math.abs(panChange.x) > kotlin.math.abs(panChange.y) * 1.15f) {
+                            } else {
+                                anchorItemIndex = -1
+                            }
+                        }
+                    }
+
+                    do {
+                        val event = awaitPointerEvent(PointerEventPass.Initial)
+                        val pressedChanges = event.changes.filter { it.pressed }
+                        val pressed = pressedChanges.size
+                        if (pressed >= 2) {
+                            if (!gestureZoomed) {
+                                gestureZoomed = true
+                                isPinching = true
+                                doubleTapFocus = null
+                                currentScale = latestDisplayZoom
+                                livePinchZoom = currentScale
+                            }
+                            val centroid = computeTrueCentroid(pressedChanges)
+                            val currentSpan = computeSpan(pressedChanges, centroid)
+                            val currentIds = pressedChanges.mapTo(HashSet()) { it.id }
+                            if (currentIds != activePinchIds) {
+                                activePinchIds = currentIds
+                                prevPinchSpan = currentSpan
+                                captureAnchor(centroid, currentScale)
+                            } else {
+                                val st = latestState
+                                val topPadPx = with(density) { latestTopPadding.toPx() }
+                                val currentMetrics = computeViewportZoomMetrics(
+                                    zoom = currentScale,
+                                    viewportW = size.width.toFloat(),
+                                    viewportH = size.height.toFloat(),
+                                    density = density,
+                                    viewMode = st.viewMode,
+                                    topPadPx = topPadPx,
+                                    pageAspect = st.currentPageSize.aspectRatio
+                                )
+                                val zoomChange = if (prevPinchSpan > 8f && currentSpan > 8f) {
+                                    currentSpan / prevPinchSpan
+                                } else {
+                                    1f
+                                }
+                                prevPinchSpan = currentSpan
+                                if (zoomChange.isFinite() && zoomChange > 0f) {
+                                    val nextScale = (currentScale * zoomChange).coerceIn(0.6f, currentMetrics.maxEffectiveZoom)
+                                    if (abs(nextScale - currentScale) > 0.0005f) {
+                                        currentScale = nextScale
+                                        livePinchZoom = currentScale
+                                        latestOnZoomChange(currentScale)
+                                    }
+                                }
+                                val newMetrics = computeViewportZoomMetrics(
+                                    zoom = currentScale,
+                                    viewportW = size.width.toFloat(),
+                                    viewportH = size.height.toFloat(),
+                                    density = density,
+                                    viewMode = st.viewMode,
+                                    topPadPx = topPadPx,
+                                    pageAspect = st.currentPageSize.aspectRatio
+                                )
+
+                                // 1. Lock horizontal focal point under the 2-finger centroid
+                                val viewportCenterX = size.width / 2f
+                                val rawPanX = centroid.x - viewportCenterX - anchorDocX * newMetrics.contentWidthPx
+                                val clampedPanX = rawPanX.coerceIn(-newMetrics.maxPanPx, newMetrics.maxPanPx)
+                                panOffsetX = clampedPanX
+                                if (newMetrics.maxPanPx > 1f && abs(zoomChange - 1f) < 0.003f && abs(clampedPanX - rawPanX) > 0.5f && newMetrics.contentWidthPx > 1f) {
+                                    anchorDocX = (centroid.x - viewportCenterX - clampedPanX) / newMetrics.contentWidthPx
+                                }
+
+                                // 2. Lock vertical focal point under the 2-finger centroid atomically with the new size
+                                val yRatio = newMetrics.itemScaleWidthPx / anchorItemScaleWidthPx
+                                if (st.viewMode == PdfViewMode.SINGLE) {
+                                    val singleTopPadPx = topPadPx + with(density) { 10.dp.toPx() }
+                                    val singleBottomPadPx = with(density) { 18.dp.toPx() }
+                                    val singleViewportH = (size.height - singleTopPadPx - singleBottomPadPx).coerceAtLeast(1f)
+                                    val newPageH = anchorSinglePageHeightPx * yRatio
+                                    if (newPageH > singleViewportH) {
+                                        val desiredCardTopY = centroid.y - anchorSingleFracY * newPageH
+                                        val maxScroll = (newPageH - singleViewportH).roundToInt().coerceAtLeast(0)
+                                        val targetScroll = (singleTopPadPx - desiredCardTopY).roundToInt().coerceIn(0, maxScroll)
+                                        pendingSingleScrollY = targetScroll
+                                        if (singleVScroll.maxValue >= targetScroll) {
+                                            scope.launch { singleVScroll.scrollTo(targetScroll) }
+                                        }
+                                    } else {
+                                        pendingSingleScrollY = 0
+                                        if (singleVScroll.value != 0) {
+                                            scope.launch { singleVScroll.scrollTo(0) }
+                                        }
+                                    }
+                                } else if (anchorItemIndex >= 0) {
+                                    val layoutInfo = listState.layoutInfo
+                                    val cyInList = centroid.y - layoutInfo.beforeContentPadding
+                                    val newAnchorHeight = (anchorItemHeightPx * yRatio).coerceAtLeast(1f)
+                                    val newOffsetInItem = anchorItemFracY * newAnchorHeight + anchorItemExtraGapPx
+                                    var targetIdx = anchorItemIndex
+                                    var targetItemTopInList = cyInList - newOffsetInItem
+                                    while (targetItemTopInList > 0f && targetIdx > 0) {
+                                        targetIdx -= 1
+                                        val prevOldH = anchorVisibleHeights[targetIdx] ?: anchorItemHeightPx
+                                        val prevNewH = prevOldH * yRatio
+                                        targetItemTopInList -= (prevNewH + spacingPx)
+                                    }
+                                    if (targetIdx == 0 && targetItemTopInList > 0.5f && anchorItemIndex == 0) {
+                                        // Clamped at top of document: re-anchor to avoid dead zone on reverse pan
+                                        val clampedOff = cyInList.coerceIn(0f, newAnchorHeight)
+                                        anchorItemFracY = clampedOff / newAnchorHeight
+                                        anchorItemExtraGapPx = cyInList - clampedOff
+                                    }
+                                    val desiredScrollOffset = (-targetItemTopInList).roundToInt().coerceAtLeast(0)
+                                    listState.requestScrollToItem(targetIdx, desiredScrollOffset)
+                                }
+                            }
+                            event.changes.forEach { it.consume() }
+                        } else if (gestureZoomed) {
+                            // Consume remaining finger after pinch ends so no unintended tap/fling triggers
+                            activePinchIds = emptySet()
+                            event.changes.forEach { it.consume() }
+                        } else if (pressed == 1 && currentMaxPanPx > 2f && !latestOverlayDragging) {
+                            val panChange = event.calculatePan()
+                            if (panChange != Offset.Zero) {
+                                singleDragAccumX += panChange.x
+                                singleDragAccumY += panChange.y
+                                if (!singlePanStarted && hypot(singleDragAccumX, singleDragAccumY) > touchSlop) {
+                                    singlePanStarted = true
+                                    panOffsetX = (panOffsetX + singleDragAccumX).coerceIn(-currentMaxPanPx, currentMaxPanPx)
+                                } else if (singlePanStarted && abs(panChange.x) > 0.1f) {
                                     panOffsetX = (panOffsetX + panChange.x).coerceIn(-currentMaxPanPx, currentMaxPanPx)
+                                }
+                                if (singlePanStarted && abs(panChange.x) > abs(panChange.y) * 1.4f) {
                                     event.changes.forEach { it.consume() }
                                 }
                             }
-                        } while (event.changes.any { it.pressed })
-                        isPinching = false
+                        }
+                    } while (event.changes.any { it.pressed })
+
+                    if (gestureZoomed) {
+                        latestOnZoomChange(currentScale)
                     }
+                    isPinching = false
                 }
             }
     ) {
         val viewportWidthDp = maxWidth
         val viewportHeightDp = maxHeight
-        val density = LocalDensity.current
+        val viewportWidthPx = with(density) { viewportWidthDp.toPx() }
+        val viewportHeightPx = with(density) { viewportHeightDp.toPx() }
+        val topPaddingPx = with(density) { topPadding.toPx() }
+
+        // Smoothly track double-tap focal vertical position across the spring zoom animation
+        LaunchedEffect(displayZoom, doubleTapFocus, isPinching) {
+            val focus = doubleTapFocus ?: return@LaunchedEffect
+            if (isPinching || state.viewMode == PdfViewMode.SINGLE) {
+                doubleTapFocus = null
+                return@LaunchedEffect
+            }
+            val currentMetrics = computeViewportZoomMetrics(
+                zoom = displayZoom,
+                viewportW = viewportWidthPx,
+                viewportH = viewportHeightPx,
+                density = density,
+                viewMode = state.viewMode,
+                topPadPx = topPaddingPx,
+                pageAspect = state.currentPageSize.aspectRatio
+            )
+            val span = focus.targetZoom - focus.startZoom
+            val t = if (abs(span) > 0.001f) ((displayZoom - focus.startZoom) / span).coerceIn(0f, 1f) else 1f
+            val yRatio = currentMetrics.itemScaleWidthPx / focus.baseItemScaleWidthPx.coerceAtLeast(1f)
+            val spacingPx = with(density) { 14.dp.toPx() }
+            val centerYInList = viewportHeightPx / 2f - listState.layoutInfo.beforeContentPadding
+            val desiredPointY = focus.startPointYInList + (centerYInList - focus.startPointYInList) * t
+            val curItemH = focus.baseItemHeightPx * yRatio
+            var targetIdx = focus.itemIndex
+            var targetItemTop = desiredPointY - focus.ny * curItemH
+            while (targetItemTop > 0f && targetIdx > 0) {
+                targetIdx -= 1
+                val prevH = (focus.visibleHeights[targetIdx] ?: focus.baseItemHeightPx) * yRatio
+                targetItemTop -= (prevH + spacingPx)
+            }
+            listState.requestScrollToItem(targetIdx, (-targetItemTop).roundToInt().coerceAtLeast(0))
+            if (abs(displayZoom - focus.targetZoom) < 0.01f) {
+                doubleTapFocus = null
+            }
+        }
 
         when (state.viewMode) {
             PdfViewMode.CONTINUOUS -> {
@@ -289,24 +650,32 @@ fun PdfCanvasViewport(
                 val fitWidthScale = ((viewportWidthDp - 16.dp) / basePageWidth).coerceIn(0.8f, 3.0f)
                 LaunchedEffect(state.fitWidthMode, fitWidthScale) {
                     onFitWidthScaleResolved(fitWidthScale)
-                    if (state.fitWidthMode) {
+                    if (state.fitWidthMode && !isPinching) {
                         panOffsetX = 0f
                     }
                 }
-                val scaledWidth = (basePageWidth * smoothZoom).coerceAtMost(viewportWidthDp * 3.5f)
+                val liveMetrics = computeViewportZoomMetrics(
+                    zoom = displayZoom,
+                    viewportW = viewportWidthPx,
+                    viewportH = viewportHeightPx,
+                    density = density,
+                    viewMode = PdfViewMode.CONTINUOUS,
+                    topPadPx = topPaddingPx,
+                    pageAspect = state.currentPageSize.aspectRatio
+                )
+                val scaledWidth = with(density) { liveMetrics.contentWidthPx.toDp() }
                 val settledWidth = (basePageWidth * settledZoom).coerceAtMost(viewportWidthDp * 3.5f)
                 val renderPx = with(density) { settledWidth.toPx().toInt().coerceIn(520, 2000) }
-                val maxPanPx = if (state.fitWidthMode) 0f else with(density) { ((scaledWidth - viewportWidthDp).toPx() / 2f).coerceAtLeast(0f) }
+                val maxPanPx = if (state.fitWidthMode && !isPinching) 0f else liveMetrics.maxPanPx
                 val clampedPanX = panOffsetX.coerceIn(-maxPanPx, maxPanPx)
-                LaunchedEffect(maxPanPx) {
+                LaunchedEffect(maxPanPx, isPinching) {
                     currentMaxPanPx = maxPanPx
-                    if (panOffsetX != clampedPanX) panOffsetX = clampedPanX
+                    if (!isPinching && panOffsetX != clampedPanX) panOffsetX = clampedPanX
                 }
 
-                var overlayDragging by remember { mutableStateOf(false) }
                 LazyColumn(
                     state = listState,
-                    userScrollEnabled = state.activeTool == MarkupTool.NONE && !overlayDragging,
+                    userScrollEnabled = state.activeTool == MarkupTool.NONE && !overlayDragging && !isPinching,
                     modifier = Modifier.fillMaxSize().clipToBounds(),
                     contentPadding = PaddingValues(top = topPadding + 4.dp, bottom = 84.dp),
                     verticalArrangement = Arrangement.spacedBy(14.dp),
@@ -325,10 +694,38 @@ fun PdfCanvasViewport(
                                 state = state,
                                 cardWidthDp = scaledWidth,
                                 renderWidthPx = renderPx,
-                                onDoubleTapZoom = {
+                                onDoubleTapZoom = { nx, ny ->
                                     val next = if (state.zoomScale > 1.3f) 1f else 2.0f
+                                    if (next <= 1.01f) {
+                                        doubleTapFocus = null
+                                        panOffsetX = 0f
+                                    } else {
+                                        val nextMetrics = computeViewportZoomMetrics(
+                                            zoom = next,
+                                            viewportW = viewportWidthPx,
+                                            viewportH = viewportHeightPx,
+                                            density = density,
+                                            viewMode = PdfViewMode.CONTINUOUS,
+                                            topPadPx = topPaddingPx,
+                                            pageAspect = state.currentPageSize.aspectRatio
+                                        )
+                                        panOffsetX = (-(nx - 0.5f) * nextMetrics.contentWidthPx)
+                                            .coerceIn(-nextMetrics.maxPanPx, nextMetrics.maxPanPx)
+                                        val tappedItem = listState.layoutInfo.visibleItemsInfo.firstOrNull { it.index == pageIdx }
+                                        if (tappedItem != null && tappedItem.size > 0) {
+                                            doubleTapFocus = DoubleTapFocusState(
+                                                itemIndex = pageIdx,
+                                                baseItemHeightPx = tappedItem.size.toFloat(),
+                                                baseItemScaleWidthPx = liveMetrics.itemScaleWidthPx.coerceAtLeast(1f),
+                                                startZoom = displayZoom,
+                                                targetZoom = next,
+                                                startPointYInList = tappedItem.offset + ny * tappedItem.size,
+                                                ny = ny,
+                                                visibleHeights = listState.layoutInfo.visibleItemsInfo.associate { it.index to it.size.toFloat().coerceAtLeast(1f) }
+                                            )
+                                        }
+                                    }
                                     onZoomChange(next)
-                                    if (next <= 1.01f) panOffsetX = 0f
                                 },
                                 onTapEmpty = onToggleChrome,
                                 onTapLink = { target ->
@@ -363,25 +760,32 @@ fun PdfCanvasViewport(
                 val twoPageFitScale = (((viewportWidthDp - 26.dp) / 2f) / baseSingleW).coerceIn(0.8f, 2.0f)
                 LaunchedEffect(state.fitWidthMode, twoPageFitScale) {
                     onFitWidthScaleResolved(twoPageFitScale)
-                    if (state.fitWidthMode) {
+                    if (state.fitWidthMode && !isPinching) {
                         panOffsetX = 0f
                     }
                 }
-                val singleW = baseSingleW * smoothZoom
-                val settledSingleW = baseSingleW * settledZoom
+                val liveMetrics = computeViewportZoomMetrics(
+                    zoom = displayZoom,
+                    viewportW = viewportWidthPx,
+                    viewportH = viewportHeightPx,
+                    density = density,
+                    viewMode = PdfViewMode.TWO_PAGE,
+                    topPadPx = topPaddingPx,
+                    pageAspect = state.currentPageSize.aspectRatio
+                )
+                val singleW = with(density) { liveMetrics.itemScaleWidthPx.toDp() }
+                val settledSingleW = (baseSingleW * settledZoom).coerceAtMost(viewportWidthDp * 2.2f)
                 val renderPx = with(density) { settledSingleW.toPx().toInt().coerceIn(360, 1400) }
-                val totalSpreadW = singleW * 2f + 10.dp
-                val maxPanPx = if (state.fitWidthMode) 0f else with(density) { ((totalSpreadW - viewportWidthDp).toPx() / 2f).coerceAtLeast(0f) }
+                val maxPanPx = if (state.fitWidthMode && !isPinching) 0f else liveMetrics.maxPanPx
                 val clampedPanX = panOffsetX.coerceIn(-maxPanPx, maxPanPx)
-                LaunchedEffect(maxPanPx) {
+                LaunchedEffect(maxPanPx, isPinching) {
                     currentMaxPanPx = maxPanPx
-                    if (panOffsetX != clampedPanX) panOffsetX = clampedPanX
+                    if (!isPinching && panOffsetX != clampedPanX) panOffsetX = clampedPanX
                 }
 
-                var twoPageOverlayDragging by remember { mutableStateOf(false) }
                 LazyColumn(
                     state = listState,
-                    userScrollEnabled = state.activeTool == MarkupTool.NONE && !twoPageOverlayDragging,
+                    userScrollEnabled = state.activeTool == MarkupTool.NONE && !overlayDragging && !isPinching,
                     modifier = Modifier.fillMaxSize().clipToBounds(),
                     contentPadding = PaddingValues(top = topPadding + 4.dp, bottom = 48.dp),
                     verticalArrangement = Arrangement.spacedBy(14.dp),
@@ -406,15 +810,45 @@ fun PdfCanvasViewport(
                                     state = state,
                                     cardWidthDp = singleW,
                                     renderWidthPx = renderPx,
-                                    onDoubleTapZoom = {
+                                    onDoubleTapZoom = { nx, ny ->
                                         val next = if (state.zoomScale > 1.3f) 1f else 1.8f
+                                        if (next <= 1.01f) {
+                                            doubleTapFocus = null
+                                            panOffsetX = 0f
+                                        } else {
+                                            val nextMetrics = computeViewportZoomMetrics(
+                                                zoom = next,
+                                                viewportW = viewportWidthPx,
+                                                viewportH = viewportHeightPx,
+                                                density = density,
+                                                viewMode = PdfViewMode.TWO_PAGE,
+                                                topPadPx = topPaddingPx,
+                                                pageAspect = state.currentPageSize.aspectRatio
+                                            )
+                                            val spreadNx = if (rightPage < state.pageCount) nx * 0.5f else nx
+                                            panOffsetX = (-(spreadNx - 0.5f) * nextMetrics.contentWidthPx)
+                                                .coerceIn(-nextMetrics.maxPanPx, nextMetrics.maxPanPx)
+                                            val tappedItem = listState.layoutInfo.visibleItemsInfo.firstOrNull { it.index == spreadIdx }
+                                            if (tappedItem != null && tappedItem.size > 0) {
+                                                doubleTapFocus = DoubleTapFocusState(
+                                                    itemIndex = spreadIdx,
+                                                    baseItemHeightPx = tappedItem.size.toFloat(),
+                                                    baseItemScaleWidthPx = liveMetrics.itemScaleWidthPx.coerceAtLeast(1f),
+                                                    startZoom = displayZoom,
+                                                    targetZoom = next,
+                                                    startPointYInList = tappedItem.offset + ny * tappedItem.size,
+                                                    ny = ny,
+                                                    visibleHeights = listState.layoutInfo.visibleItemsInfo.associate { it.index to it.size.toFloat().coerceAtLeast(1f) }
+                                                )
+                                            }
+                                        }
                                         onZoomChange(next)
-                                        if (next <= 1.01f) panOffsetX = 0f
                                     },
                                     onTapEmpty = onToggleChrome,
                                     onTapLink = { if (it is PdfLinkTarget.InternalPage) onJumpToPage(it.pageIndex) },
                                     onSelectWordAt = onSelectWordAt,
                                     onUpdateSelectionHandle = onUpdateSelectionHandle,
+                                    onOverlayDraggingChanged = { overlayDragging = it },
                                     onSelectRange = onSelectRange,
                                     onClearSelection = onClearSelection,
                                     onCommitFreehand = onCommitFreehand,
@@ -432,21 +866,54 @@ fun PdfCanvasViewport(
                                         state = state,
                                         cardWidthDp = singleW,
                                         renderWidthPx = renderPx,
-                                        onDoubleTapZoom = {
+                                        onDoubleTapZoom = { nx, ny ->
                                             val next = if (state.zoomScale > 1.3f) 1f else 1.8f
+                                            if (next <= 1.01f) {
+                                                doubleTapFocus = null
+                                                panOffsetX = 0f
+                                            } else {
+                                                val nextMetrics = computeViewportZoomMetrics(
+                                                    zoom = next,
+                                                    viewportW = viewportWidthPx,
+                                                    viewportH = viewportHeightPx,
+                                                    density = density,
+                                                    viewMode = PdfViewMode.TWO_PAGE,
+                                                    topPadPx = topPaddingPx,
+                                                    pageAspect = state.currentPageSize.aspectRatio
+                                                )
+                                                val spreadNx = 0.5f + nx * 0.5f
+                                                panOffsetX = (-(spreadNx - 0.5f) * nextMetrics.contentWidthPx)
+                                                    .coerceIn(-nextMetrics.maxPanPx, nextMetrics.maxPanPx)
+                                                val tappedItem = listState.layoutInfo.visibleItemsInfo.firstOrNull { it.index == spreadIdx }
+                                                if (tappedItem != null && tappedItem.size > 0) {
+                                                    doubleTapFocus = DoubleTapFocusState(
+                                                        itemIndex = spreadIdx,
+                                                        baseItemHeightPx = tappedItem.size.toFloat(),
+                                                        baseItemScaleWidthPx = liveMetrics.itemScaleWidthPx.coerceAtLeast(1f),
+                                                        startZoom = displayZoom,
+                                                        targetZoom = next,
+                                                        startPointYInList = tappedItem.offset + ny * tappedItem.size,
+                                                        ny = ny,
+                                                        visibleHeights = listState.layoutInfo.visibleItemsInfo.associate { it.index to it.size.toFloat().coerceAtLeast(1f) }
+                                                    )
+                                                }
+                                            }
                                             onZoomChange(next)
-                                            if (next <= 1.01f) panOffsetX = 0f
                                         },
                                         onTapEmpty = onToggleChrome,
                                         onTapLink = { if (it is PdfLinkTarget.InternalPage) onJumpToPage(it.pageIndex) },
                                         onSelectWordAt = onSelectWordAt,
+                                        onUpdateSelectionHandle = onUpdateSelectionHandle,
+                                        onOverlayDraggingChanged = { overlayDragging = it },
                                         onSelectRange = onSelectRange,
                                         onClearSelection = onClearSelection,
                                         onCommitFreehand = onCommitFreehand,
                                         onCommitShape = onCommitShape,
                                         onRequestPointText = onRequestPointText,
                                         onStampSignature = onStampSignature,
-                                        onSelectAnnotation = onSelectAnnotation
+                                        onSelectAnnotation = onSelectAnnotation,
+                                        onMoveResizeAnnotation = onMoveResizeAnnotation,
+                                        onCropSelectionChanged = onCropSelectionChanged
                                     )
                                 }
                             }
@@ -462,27 +929,38 @@ fun PdfCanvasViewport(
                 val singleFitWidthScale = ((viewportWidthDp - 16.dp) / fitBaseW).coerceIn(0.8f, 3.0f)
                 LaunchedEffect(state.fitWidthMode, singleFitWidthScale) {
                     onFitWidthScaleResolved(singleFitWidthScale)
-                    if (state.fitWidthMode) {
+                    if (state.fitWidthMode && !isPinching) {
                         panOffsetX = 0f
                     }
                 }
-                val singleW = fitBaseW * smoothZoom
-                val settledSingleW = fitBaseW * settledZoom
+                val liveMetrics = computeViewportZoomMetrics(
+                    zoom = displayZoom,
+                    viewportW = viewportWidthPx,
+                    viewportH = viewportHeightPx,
+                    density = density,
+                    viewMode = PdfViewMode.SINGLE,
+                    topPadPx = topPaddingPx,
+                    pageAspect = state.currentPageSize.aspectRatio
+                )
+                val singleW = with(density) { liveMetrics.contentWidthPx.toDp() }
+                val settledSingleW = (fitBaseW * settledZoom).coerceAtMost(viewportWidthDp * 3.5f)
                 val renderPx = with(density) { settledSingleW.toPx().toInt().coerceIn(500, 1900) }
-                val maxPanPx = if (state.fitWidthMode) 0f else with(density) { ((singleW - viewportWidthDp).toPx() / 2f).coerceAtLeast(0f) }
+                val maxPanPx = if (state.fitWidthMode && !isPinching) 0f else liveMetrics.maxPanPx
                 val clampedPanX = panOffsetX.coerceIn(-maxPanPx, maxPanPx)
-                LaunchedEffect(maxPanPx) {
+                LaunchedEffect(maxPanPx, isPinching) {
                     currentMaxPanPx = maxPanPx
-                    if (panOffsetX != clampedPanX) panOffsetX = clampedPanX
+                    if (!isPinching && panOffsetX != clampedPanX) panOffsetX = clampedPanX
                 }
-                val singleVScroll = rememberScrollState()
-                LaunchedEffect(state.currentPage) { singleVScroll.scrollTo(0) }
+                LaunchedEffect(state.currentPage) {
+                    pendingSingleScrollY = null
+                    singleVScroll.scrollTo(0)
+                }
                 var singleSwipeAccum by remember(state.currentPage) { mutableFloatStateOf(0f) }
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
                         .then(
-                            if (state.activeTool == MarkupTool.NONE && maxPanPx <= 2f) {
+                            if (state.activeTool == MarkupTool.NONE && maxPanPx <= 2f && !isPinching) {
                                 Modifier.pointerInput(state.currentPage, state.pageCount) {
                                     detectHorizontalDragGestures(
                                         onDragStart = { singleSwipeAccum = 0f },
@@ -512,7 +990,7 @@ fun PdfCanvasViewport(
                         Box(
                             modifier = Modifier
                                 .fillMaxSize()
-                                .verticalScroll(singleVScroll, enabled = smoothZoom > 1.02f),
+                                .verticalScroll(singleVScroll, enabled = !isPinching && (displayZoom > 1.02f || singleVScroll.maxValue > 0)),
                             contentAlignment = Alignment.Center
                         ) {
                             Box(
@@ -526,15 +1004,36 @@ fun PdfCanvasViewport(
                                     state = state,
                                     cardWidthDp = singleW,
                                     renderWidthPx = renderPx,
-                                    onDoubleTapZoom = {
+                                    onDoubleTapZoom = { nx, ny ->
                                         val next = if (state.zoomScale > 1.3f) 1f else 2f
+                                        if (next <= 1.01f) {
+                                            doubleTapFocus = null
+                                            panOffsetX = 0f
+                                            pendingSingleScrollY = 0
+                                        } else {
+                                            val nextMetrics = computeViewportZoomMetrics(
+                                                zoom = next,
+                                                viewportW = viewportWidthPx,
+                                                viewportH = viewportHeightPx,
+                                                density = density,
+                                                viewMode = PdfViewMode.SINGLE,
+                                                topPadPx = topPaddingPx,
+                                                pageAspect = state.currentPageSize.aspectRatio
+                                            )
+                                            panOffsetX = (-(nx - 0.5f) * nextMetrics.contentWidthPx)
+                                                .coerceIn(-nextMetrics.maxPanPx, nextMetrics.maxPanPx)
+                                            val singleViewportH = (viewportHeightPx - topPaddingPx - with(density) { 28.dp.toPx() }).coerceAtLeast(1f)
+                                            val maxScroll = (nextMetrics.singlePageHeightPx - singleViewportH).roundToInt().coerceAtLeast(0)
+                                            pendingSingleScrollY = (ny * nextMetrics.singlePageHeightPx - singleViewportH / 2f)
+                                                .roundToInt().coerceIn(0, maxScroll)
+                                        }
                                         onZoomChange(next)
-                                        if (next <= 1.01f) panOffsetX = 0f
                                     },
                                     onTapEmpty = onToggleChrome,
                                     onTapLink = { if (it is PdfLinkTarget.InternalPage) onJumpToPage(it.pageIndex) },
                                     onSelectWordAt = onSelectWordAt,
                                     onUpdateSelectionHandle = onUpdateSelectionHandle,
+                                    onOverlayDraggingChanged = { overlayDragging = it },
                                     onSelectRange = onSelectRange,
                                     onClearSelection = onClearSelection,
                                     onCommitFreehand = onCommitFreehand,
@@ -627,7 +1126,7 @@ fun PdfCanvasViewport(
         ) {
             LiquidGlassPill(darkTheme = darkTheme, height = 32.dp, horizontalPadding = 14.dp) {
                 AppleText(
-                    text = "${(state.zoomScale * 100).toInt()}%",
+                    text = "${((if (isPinching) livePinchZoom else state.zoomScale) * 100).toInt()}%",
                     color = if (darkTheme) Color.White else PreviewColors.TextPrimaryLight,
                     fontSize = 12.sp,
                     fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold,
@@ -645,7 +1144,7 @@ private fun PdfInteractivePageCard(
     state: ReaderUiState,
     cardWidthDp: Dp,
     renderWidthPx: Int,
-    onDoubleTapZoom: () -> Unit,
+    onDoubleTapZoom: (Float, Float) -> Unit,
     onTapEmpty: () -> Unit = {},
     onTapLink: (PdfLinkTarget) -> Unit,
     onSelectWordAt: (Int, Float, Float) -> Unit,
@@ -736,8 +1235,12 @@ private fun PdfInteractivePageCard(
             )
             .pointerInput(pageIndex, state.activeTool, session) {
                 detectTapGestures(
-                    onDoubleTap = {
-                        if (state.activeTool == MarkupTool.NONE) latestOnDoubleTapZoom()
+                    onDoubleTap = { offset ->
+                        if (state.activeTool == MarkupTool.NONE) {
+                            val nx = (offset.x / size.width.coerceAtLeast(1)).coerceIn(0f, 1f)
+                            val ny = (offset.y / size.height.coerceAtLeast(1)).coerceIn(0f, 1f)
+                            latestOnDoubleTapZoom(nx, ny)
+                        }
                     },
                     onLongPress = { offset ->
                         if (state.activeTool == MarkupTool.NONE || state.activeTool == MarkupTool.HIGHLIGHT) {

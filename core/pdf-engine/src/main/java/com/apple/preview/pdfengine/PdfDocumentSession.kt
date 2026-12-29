@@ -111,10 +111,16 @@ class PdfDocumentSession private constructor(
                 val a = PdfiumNative.nativeGetPageSize(docPtr, pageIndex)
                 PageSize(a[0], a[1]).also { pageSizeCache[pageIndex] = it }
             }
-            val heightPx = (widthPx / size.aspectRatio).toInt().coerceIn(32, 1024)
-            val bmp = Bitmap.createBitmap(widthPx, heightPx, Bitmap.Config.ARGB_8888)
+            val aspect = size.aspectRatio.coerceIn(0.15f, 6.0f)
+            var targetW = widthPx.coerceIn(32, 1024)
+            var targetH = (targetW / aspect).toInt().coerceAtLeast(32)
+            if (targetH > 1024) {
+                targetH = 1024
+                targetW = (targetH * aspect).toInt().coerceIn(32, 1024)
+            }
+            val bmp = Bitmap.createBitmap(targetW, targetH, Bitmap.Config.ARGB_8888)
             val ok = PdfiumNative.nativeRenderPageRegion(
-                docPtr, pageIndex, bmp, 0, 0, widthPx, heightPx, 0, true, darkInvert
+                docPtr, pageIndex, bmp, 0, 0, targetW, targetH, 0, true, darkInvert
             )
             if (ok) {
                 thumbBitmapCache.put(key, bmp)

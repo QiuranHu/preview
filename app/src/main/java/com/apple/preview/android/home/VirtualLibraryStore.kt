@@ -28,16 +28,23 @@ class VirtualLibraryStore(context: Context) {
     private val _customOrder = MutableStateFlow(loadCustomOrder())
     val customOrder: StateFlow<List<String>> = _customOrder.asStateFlow()
 
-    fun createFolder(name: String): VirtualFolder? {
+    fun createFolder(name: String, initialBookId: String? = null): VirtualFolder? {
         val trimmed = name.trim()
         if (trimmed.isEmpty()) return null
         val folder = VirtualFolder(
             id = UUID.randomUUID().toString(),
             name = trimmed,
-            bookIds = emptyList(),
+            bookIds = if (initialBookId != null) listOf(initialBookId) else emptyList(),
             createdAt = System.currentTimeMillis()
         )
-        val updated = _folders.value + folder
+        val baseFolders = if (initialBookId != null) {
+            _folders.value.map { f ->
+                if (initialBookId in f.bookIds) f.copy(bookIds = f.bookIds.filterNot { it == initialBookId }) else f
+            }
+        } else {
+            _folders.value
+        }
+        val updated = baseFolders + folder
         saveFolders(updated)
         _folders.value = updated
         return folder
@@ -57,14 +64,40 @@ class VirtualLibraryStore(context: Context) {
         _folders.value = updated
     }
 
-    fun toggleBookInFolder(folderId: String, bookId: String) {
+    fun moveBookToFolder(folderId: String, bookId: String) {
         val updated = _folders.value.map { f ->
-            if (f.id != folderId) f
-            else if (bookId in f.bookIds) f.copy(bookIds = f.bookIds.filterNot { it == bookId })
-            else f.copy(bookIds = f.bookIds + bookId)
+            when {
+                f.id == folderId -> if (bookId in f.bookIds) f else f.copy(bookIds = f.bookIds + bookId)
+                bookId in f.bookIds -> f.copy(bookIds = f.bookIds.filterNot { it == bookId })
+                else -> f
+            }
         }
         saveFolders(updated)
         _folders.value = updated
+    }
+
+    fun setFolderBooks(folderId: String, selectedBookIds: Set<String>) {
+        val updated = _folders.value.map { f ->
+            if (f.id == folderId) {
+                val kept = f.bookIds.filter { it in selectedBookIds }
+                val added = selectedBookIds.filterNot { it in kept }
+                f.copy(bookIds = kept + added)
+            } else {
+                val filtered = f.bookIds.filterNot { it in selectedBookIds }
+                if (filtered.size == f.bookIds.size) f else f.copy(bookIds = filtered)
+            }
+        }
+        saveFolders(updated)
+        _folders.value = updated
+    }
+
+    fun toggleBookInFolder(folderId: String, bookId: String) {
+        val target = _folders.value.firstOrNull { it.id == folderId } ?: return
+        if (bookId in target.bookIds) {
+            removeBookFromFolder(folderId, bookId)
+        } else {
+            moveBookToFolder(folderId, bookId)
+        }
     }
 
     fun removeBookFromFolder(folderId: String, bookId: String) {

@@ -3,6 +3,7 @@ package com.apple.preview.liquidglass
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
@@ -21,14 +22,19 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.union
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.width
@@ -599,28 +605,35 @@ fun AppleModalDialog(
                     interactionSource = remember { MutableInteractionSource() },
                     indication = null,
                     onClick = onDismiss
-                ),
-            contentAlignment = Alignment.Center
+                )
         ) {
-            LiquidGlassPanel(
+            Box(
                 modifier = Modifier
-                    .padding(horizontal = 24.dp)
-                    .widthIn(min = 310.dp, max = 400.dp)
-                    .graphicsLayer {
-                        val s = 0.94f + 0.06f * anim
-                        scaleX = s
-                        scaleY = s
-                        alpha = anim.coerceIn(0f, 1f)
-                    }
-                    .clickable(
-                        interactionSource = remember { MutableInteractionSource() },
-                        indication = null,
-                        onClick = {}
-                    ),
-                darkTheme = darkTheme,
-                cornerRadius = 22.dp
+                    .fillMaxSize()
+                    .statusBarsPadding()
+                    .windowInsetsPadding(WindowInsets.ime.union(WindowInsets.navigationBars)),
+                contentAlignment = Alignment.Center
             ) {
-                cardBody()
+                LiquidGlassPanel(
+                    modifier = Modifier
+                        .padding(horizontal = 24.dp, vertical = 12.dp)
+                        .widthIn(min = 310.dp, max = 400.dp)
+                        .graphicsLayer {
+                            val s = 0.94f + 0.06f * anim
+                            scaleX = s
+                            scaleY = s
+                            alpha = anim.coerceIn(0f, 1f)
+                        }
+                        .clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null,
+                            onClick = {}
+                        ),
+                    darkTheme = darkTheme,
+                    cornerRadius = 22.dp
+                ) {
+                    cardBody()
+                }
             }
         }
     } else {
@@ -676,6 +689,19 @@ fun AppleGlassPopoverPanel(
         else -> 0.5f
     }
 
+    val density = LocalDensity.current
+    val isImeVisible = WindowInsets.ime.getBottom(density) > 0
+    val effectiveTopMargin by animateDpAsState(
+        targetValue = if (isImeVisible) topMargin.coerceAtMost(12.dp) else topMargin,
+        animationSpec = PreviewMotion.appleSpring(),
+        label = "glassPopoverImeTopMargin"
+    )
+    val effectiveBottomMargin by animateDpAsState(
+        targetValue = if (isImeVisible) 10.dp else 16.dp,
+        animationSpec = PreviewMotion.appleSpring(),
+        label = "glassPopoverImeBottomMargin"
+    )
+
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -683,55 +709,65 @@ fun AppleGlassPopoverPanel(
                 interactionSource = remember { MutableInteractionSource() },
                 indication = null,
                 onClick = onDismiss
-            ),
-        contentAlignment = alignment
+            )
     ) {
-        LiquidGlassPanel(
+        Box(
             modifier = Modifier
+                .fillMaxSize()
                 .statusBarsPadding()
-                .navigationBarsPadding()
-                .padding(top = topMargin, start = horizontalMargin, end = horizontalMargin, bottom = 16.dp)
-                .widthIn(min = minWidth, max = maxWidth)
-                .graphicsLayer {
-                    val s = 0.92f + 0.08f * anim
-                    scaleX = s
-                    scaleY = s
-                    alpha = anim.coerceIn(0f, 1f)
-                    transformOrigin = androidx.compose.ui.graphics.TransformOrigin(pivotX, 0.05f)
-                }
-                .clickable(
-                    interactionSource = remember { MutableInteractionSource() },
-                    indication = null,
-                    onClick = {}
-                ),
-            darkTheme = darkTheme,
-            cornerRadius = 20.dp
+                .windowInsetsPadding(WindowInsets.ime.union(WindowInsets.navigationBars)),
+            contentAlignment = alignment
         ) {
-            Column(
-                modifier = Modifier.padding(horizontal = 18.dp, vertical = 16.dp)
+            LiquidGlassPanel(
+                modifier = Modifier
+                    .padding(
+                        top = effectiveTopMargin,
+                        start = horizontalMargin,
+                        end = horizontalMargin,
+                        bottom = effectiveBottomMargin
+                    )
+                    .widthIn(min = minWidth, max = maxWidth)
+                    .graphicsLayer {
+                        val s = 0.92f + 0.08f * anim
+                        scaleX = s
+                        scaleY = s
+                        alpha = anim.coerceIn(0f, 1f)
+                        transformOrigin = androidx.compose.ui.graphics.TransformOrigin(pivotX, 0.05f)
+                    }
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                        onClick = {}
+                    ),
+                darkTheme = darkTheme,
+                cornerRadius = 20.dp
             ) {
-                AppleText(
-                    text = title,
-                    color = primaryText,
-                    fontSize = 15.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    letterSpacing = (-0.2).sp
-                )
-                Spacer(Modifier.height(11.dp))
                 Column(
-                    modifier = Modifier
-                        .weight(1f, fill = false)
-                        .verticalScroll(rememberScrollState()),
-                    content = content
-                )
-                if (actions != null) {
-                    Spacer(Modifier.height(12.dp))
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        actions()
+                    modifier = Modifier.padding(horizontal = 18.dp, vertical = 16.dp)
+                ) {
+                    AppleText(
+                        text = title,
+                        color = primaryText,
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        letterSpacing = (-0.2).sp
+                    )
+                    Spacer(Modifier.height(11.dp))
+                    Column(
+                        modifier = Modifier
+                            .weight(1f, fill = false)
+                            .verticalScroll(rememberScrollState()),
+                        content = content
+                    )
+                    if (actions != null) {
+                        Spacer(Modifier.height(12.dp))
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            actions()
+                        }
                     }
                 }
             }
